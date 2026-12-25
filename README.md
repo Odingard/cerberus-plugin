@@ -59,6 +59,12 @@ Ask your agent:
 - `mcp.json` uses `command: "node"` with the plugin-relative argument `./server/cerberus-mcp.bundle.mjs` and no `cwd`. The Agent Plugins spec sets the default `cwd` to the plugin root. If a client starts the server from another folder, the argument can be changed to `${CURSOR_PLUGIN_ROOT}/server/cerberus-mcp.bundle.mjs`, which Grok Build expands.
 - The MCP server speaks newline-delimited JSON-RPC over stdio and moves library console output to stderr.
 
+## Glama listing
+
+[![Odingard/cerberus-plugin MCP server](https://glama.ai/mcp/servers/Odingard/cerberus-plugin/badges/score.svg)](https://glama.ai/mcp/servers/Odingard/cerberus-plugin)
+
+The Cerberus MCP server is listed on [Glama](https://glama.ai/mcp/servers/Odingard/cerberus-plugin). On the listing page you can browse the server's tools, check its quality score, and try the server online with [MCP Inspector](https://glama.ai/mcp/inspector) before you install it.
+
 ## License
 
 MIT, same as Cerberus core.
