@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.andrebyrd-odingard/cerberus",
+  "title": "Cerberus",
+  "description": "Runtime security for AI agent tool calls: Lethal Trifecta session checks and MCP tool scans.",
+  "repository": {
+    "url": "https://github.com/Odingard/cerberus-plugin",
+    "source": "github"
+  },
+  "websiteUrl": "https://cerberus.odingard.com",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/Odingard/cerberus-plugin/releases/download/v0.1.0/cerberus-mcp-0.1.0.mcpb",
+      "fileSha256": "0723551ccd360866034ebe83fb03a4a0b5cdb49d438d015b59043c74df74a29f",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
