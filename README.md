@@ -1,0 +1,64 @@
+# Cerberus Agent Plugin
+
+Cerberus brings runtime security to AI agent tool execution. This plugin puts Cerberus inside your coding agent, so you can check tool calls for the Lethal Trifecta, scan MCP tool descriptions, and generate a starter Cerberus config without leaving the chat.
+
+Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 3.1.2 (MIT) from [github.com/Odingard/cerberus-core](https://github.com/Odingard/cerberus-core). Python users: [`cerberus-ai`](https://pypi.org/project/cerberus-ai/) 1.5.4.
+
+## What it includes
+
+| Part | What it does |
+|---|---|
+| `cerberus_assess_session` | Replays a session of tool calls, plus an optional proposed next call, through a real Cerberus `guard()` and returns the verdict for each turn: L1/L2/L3/L4 vector, score, action, blocked, executorRan, phase and signals. |
+| `cerberus_scan_tool_descriptions` | Scans MCP tool descriptions for poisoning patterns with `scanToolDescriptions`. |
+| `cerberus_generate_config` | Builds a starter config and snippet for `guard`, LangChain (`guardLangChain`), Vercel AI SDK (`guardVercelAI`) or OpenAI Agents SDK (`createCerberusGuardrail`). |
+| `cerberus_run_attack_demo` | Replays a Lethal Trifecta attack that Cerberus blocks, and a benign session that passes. |
+| Skill `cerberus-quickstart` | Adds Cerberus to a project. |
+| Skill `cerberus-explain-verdict` | Explains a verdict in plain language. |
+| Skill `cerberus-attack-replay-demo` | Runs and explains the demo. |
+| Skill `cerberus-analyze-session` | Turns a session transcript into an assessment. |
+
+## Layout
+
+```
+cerberus-plugin/
+├── plugin.json          Agent Plugins manifest
+├── mcp.json             stdio MCP server definition
+├── server/
+│   ├── cerberus-mcp.bundle.mjs  MCP server with @cerberus-ai/core 3.1.2 bundled in
+│   └── cerberus-mcp.mjs         server source
+├── LICENSE              MIT
+├── THIRD_PARTY_LICENSES.md  licenses of the bundled packages
+├── assets/logo.png      square Cerberus logo
+├── skills/
+│   ├── cerberus-quickstart/SKILL.md
+│   ├── cerberus-explain-verdict/SKILL.md
+│   ├── cerberus-attack-replay-demo/SKILL.md
+│   └── cerberus-analyze-session/SKILL.md
+```
+
+## Install
+
+1. Clone this repository: `git clone https://github.com/Odingard/cerberus-plugin`. No `npm install` is needed, because Cerberus is bundled into `server/cerberus-mcp.bundle.mjs`.
+2. Make sure Node 20.11 or newer is installed.
+3. Add the plugin to your agent client, or point the client's MCP config at `node <plugin folder>/server/cerberus-mcp.bundle.mjs`.
+
+Requires Node 20.11 or newer. All checks run locally.
+
+## Try it
+
+Ask your agent:
+
+- "Run the Cerberus attack demo and explain what happened."
+- "Scan these MCP tool descriptions with Cerberus."
+- "Generate a Cerberus config for my LangChain agent with tools readDatabase, fetchWebPage and sendReport."
+- "Here is my agent session log. Would Cerberus have blocked anything?"
+
+## Format notes
+
+- `plugin.json` and `mcp.json` follow the Agent Plugins 1.0.0 schemas referenced by the Cursor plugin docs.
+- `mcp.json` uses `command: "node"` with the plugin-relative argument `./server/cerberus-mcp.bundle.mjs` and no `cwd`. The Agent Plugins spec sets the default `cwd` to the plugin root. If a client starts the server from another folder, the argument can be changed to `${CURSOR_PLUGIN_ROOT}/server/cerberus-mcp.bundle.mjs`, which Grok Build expands.
+- The MCP server speaks newline-delimited JSON-RPC over stdio and moves library console output to stderr.
+
+## License
+
+MIT, same as Cerberus core.

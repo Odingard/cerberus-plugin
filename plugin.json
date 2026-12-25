@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "cerberus",
+  "version": "0.1.0",
+  "description": "Check AI agent tool calls for the Lethal Trifecta with Cerberus: assess sessions, scan MCP tool descriptions, generate starter configs, and replay the attack demo.",
+  "author": {
+    "name": "Odingard Security LLC",
+    "url": "https://www.odingard.com"
+  },
+  "homepage": "https://github.com/Odingard/cerberus-core",
+  "repository": "https://github.com/Odingard/cerberus-plugin",
+  "license": "MIT",
+  "keywords": [
+    "cerberus",
+    "ai-security",
+    "agent-security",
+    "lethal-trifecta",
+    "prompt-injection",
+    "mcp"
+  ]
+}
