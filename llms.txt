@@ -1,0 +1,46 @@
+# Cerberus MCP Plugin
+
+> Cerberus is open-core runtime security for AI agent tool execution, built by Odingard Security LLC. This plugin runs Cerberus as a local stdio MCP server inside coding agents and MCP clients. It checks agent sessions for the Lethal Trifecta (private data access, untrusted content and outbound communication) and blocks the outbound call when a session combines all three. Built on @cerberus-ai/core 3.1.2. MIT licensed. Requires Node 20.11 or newer. All checks run locally.
+
+## Install
+
+```bash
+git clone https://github.com/Odingard/cerberus-plugin
+```
+
+No npm install is needed: Cerberus is bundled into `server/cerberus-mcp.bundle.mjs`. Point your MCP client at:
+
+```json
+{
+  "mcpServers": {
+    "cerberus": {
+      "command": "node",
+      "args": ["/absolute/path/to/cerberus-plugin/server/cerberus-mcp.bundle.mjs"]
+    }
+  }
+}
+```
+
+To guard your own application, add the library: `npm install @cerberus-ai/core` or `pip install cerberus-ai`.
+
+## Tools
+
+- `cerberus_assess_session`: checks a session of recorded tool calls, plus an optional proposed next call, against Cerberus session state. Returns the verdict for each turn: risk vector (L1 private data, L2 untrusted content, L3 outbound), score, action, blocked, executorRan and signals.
+- `cerberus_scan_tool_descriptions`: scans MCP or agent tool descriptions for poisoning patterns such as hidden instructions, and returns poisoned, patternsFound and severity per tool.
+- `cerberus_generate_config`: builds a starter Cerberus config and integration snippet for generic (guard), langchain (guardLangChain), vercel-ai (guardVercelAI) or openai-agents (createCerberusGuardrail).
+- `cerberus_run_attack_demo`: replays a built-in Lethal Trifecta session that Cerberus blocks, and a benign session that passes, with the verdict for every turn.
+
+## Skills
+
+- cerberus-quickstart: adds Cerberus to a project.
+- cerberus-explain-verdict: explains a verdict in plain language.
+- cerberus-analyze-session: turns a session transcript into an assessment.
+- cerberus-attack-replay-demo: runs and explains the attack replay.
+
+## Links
+
+- [Plugin source](https://github.com/Odingard/cerberus-plugin)
+- [Cerberus core](https://github.com/Odingard/cerberus-core)
+- [Product](https://cerberus.odingard.com)
+- [npm](https://www.npmjs.com/package/@cerberus-ai/core)
+- [PyPI](https://pypi.org/project/cerberus-ai/)
