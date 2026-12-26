@@ -1,0 +1,12 @@
+# Smithery configuration for the Cerberus plugin MCP server.
+# The inline proxy is a separate stdio wrapper: npx @cerberus-ai/mcp-proxy -- <command>
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties: {}
+  commandFunction: |-
+    (config) => ({
+      command: 'node',
+      args: ['server/cerberus-mcp.bundle.mjs']
+    })

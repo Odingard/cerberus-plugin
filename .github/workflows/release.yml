@@ -1,0 +1,62 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish npm and GitHub release artifacts. Leave false to pack and verify only.
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Build cerberus-core main for proxy verification
+        run: |
+          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
+          cd /tmp/cerberus-core
+          npm ci
+          npm run build
+      - name: Test and pack the MCP proxy
+        working-directory: proxy
+        run: |
+          npm install --no-save --no-package-lock yaml typescript @types/node
+          npm install --no-save --no-package-lock /tmp/cerberus-core
+          npm test
+          npm run pack:check
+          npm pack
+      - name: Pack the plugin MCPB
+        run: node scripts/pack-mcpb.mjs
+      - name: Upload pack artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cerberus-release-packs
+          path: |
+            proxy/*.tgz
+            *.mcpb
+      - name: Publish npm package
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        working-directory: proxy
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+      - name: Create GitHub release with MCPB
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./plugin.json').version")
+          gh release create "v${version}" ./*.mcpb --title "Cerberus ${version}" --generate-notes

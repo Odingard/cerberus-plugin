@@ -9,10 +9,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomUUID } from 'node:crypto';
 import {
   extractToolResultText,
+  hasRequestId,
   isJsonRpcMessage,
   isNotification,
   isRequest,
+  jsonRpcError,
   jsonRpcResult,
+  parseToolCallParams,
   type JsonRpcMessage,
 } from './jsonrpc.js';
 import { SessionInspector, extractToolsFromListResult } from './inspect.js';
@@ -245,12 +248,12 @@ function createSession(options: HttpProxyOptions): SessionState {
     sseWaiters: new Map(),
     inspector: null as unknown as SessionInspector,
   };
-  session.inspector = new SessionInspector(options.policy, async (name, args) => {
+  session.inspector = new SessionInspector(options.policy, async (name, args, forwardParams) => {
     const response = await postUpstream(session, options.upstream, {
       jsonrpc: '2.0',
       id: randomUUID(),
       method: 'tools/call',
-      params: { name, arguments: args },
+      params: forwardParams ?? { name, arguments: args },
     });
     const message = Array.isArray(response.body) ? response.body[0] : response.body;
     if (isJsonRpcMessage(message) && message.error) {
@@ -267,6 +270,18 @@ async function ensureUpstreamMode(
   upstream: string,
   firstPayload: unknown,
 ): Promise<void> {
+  const probePayload = isInitialize(firstPayload)
+    ? firstPayload
+    : {
+        jsonrpc: '2.0',
+        id: 'cerberus-mode-probe',
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'cerberus-mcp-proxy', version: '0.1.0' },
+        },
+      };
   try {
     const probe = await fetch(upstream, {
       method: 'POST',
@@ -274,7 +289,7 @@ async function ensureUpstreamMode(
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
       },
-      body: JSON.stringify(firstPayload),
+      body: JSON.stringify(probePayload),
     });
     if (probe.status === 404 || probe.status === 405) {
       session.mode = 'sse';
@@ -284,10 +299,13 @@ async function ensureUpstreamMode(
     session.mode = 'streamable';
     const sessionId = probe.headers.get('mcp-session-id');
     if (sessionId) session.upstreamId = sessionId;
-    // Stash the probe response so the first dispatch can reuse it.
-    (session as SessionState & { probeBody?: unknown; probeUsed?: boolean }).probeBody =
+    if (isInitialize(firstPayload)) {
+      (session as SessionState & { probeBody?: unknown; probeUsed?: boolean }).probeBody =
+        await readResponseBody(probe);
+      (session as SessionState & { probeUsed?: boolean }).probeUsed = false;
+    } else {
       await readResponseBody(probe);
-    (session as SessionState & { probeUsed?: boolean }).probeUsed = false;
+    }
   } catch {
     session.mode = 'sse';
     await openUpstreamSse(session, upstream);
@@ -324,6 +342,23 @@ async function dispatchOne(
     return forwarded.body;
   }
 
+  if (raw.method === 'tools/call') {
+    if (!hasRequestId(raw)) {
+      log('rejected uninspected tools/call with missing or null id');
+      return undefined;
+    }
+    const parsed = parseToolCallParams(raw.params);
+    if ('error' in parsed) {
+      return jsonRpcError(raw.id, -32602, parsed.error);
+    }
+    const decision = await session.inspector.handleToolCall(
+      parsed.name,
+      parsed.arguments,
+      parsed.forwardParams,
+    );
+    return jsonRpcResult(raw.id, decision.result);
+  }
+
   if (isNotification(raw) || (!isRequest(raw) && raw.method === undefined)) {
     await postUpstream(session, options.upstream, raw);
     return undefined;
@@ -332,21 +367,6 @@ async function dispatchOne(
   if (!isRequest(raw)) {
     await postUpstream(session, options.upstream, raw);
     return undefined;
-  }
-
-  if (raw.method === 'tools/call') {
-    const params = raw.params;
-    const name =
-      params && typeof params === 'object' && 'name' in params && typeof (params as { name: unknown }).name === 'string'
-        ? (params as { name: string }).name
-        : undefined;
-    const args = extractArgs(params);
-    if (!name) {
-      const forwarded = await postUpstream(session, options.upstream, raw);
-      return forwarded.body;
-    }
-    const decision = await session.inspector.handleToolCall(name, args);
-    return jsonRpcResult(raw.id, decision.result);
   }
 
   const forwarded = await postUpstream(session, options.upstream, raw);
@@ -593,16 +613,6 @@ function isInitialize(body: unknown): boolean {
 function headerSession(req: IncomingMessage): string | undefined {
   const value = req.headers['mcp-session-id'];
   return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function extractArgs(params: unknown): Record<string, unknown> {
-  if (params && typeof params === 'object' && 'arguments' in params) {
-    const args = (params as { arguments: unknown }).arguments;
-    if (args && typeof args === 'object' && !Array.isArray(args)) {
-      return args as Record<string, unknown>;
-    }
-  }
-  return {};
 }
 
 function readBody(req: IncomingMessage): Promise<string> {

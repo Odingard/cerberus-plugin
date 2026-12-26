@@ -71,7 +71,19 @@ export function handleRpc(msg, state, options = {}) {
   if (msg.method === 'tools/call') {
     const name = msg.params?.name;
     const args = msg.params?.arguments ?? {};
-    state.calls.push({ name, args });
+    state.calls.push({
+      name,
+      args,
+      ...(msg.params?._meta !== undefined ? { meta: msg.params._meta } : {}),
+      ...(msg.params?.task !== undefined ? { task: msg.params.task } : {}),
+    });
+    const delayMs = Number(process.env.CERBERUS_FIXTURE_DELAY_MS ?? 0);
+    if (delayMs > 0 && name === 'readDatabase') {
+      const start = Date.now();
+      while (Date.now() - start < delayMs) {
+        // busy wait keeps the fixture single-threaded and deterministic
+      }
+    }
     let text = '';
     if (name === 'readDatabase') text = PRIVATE_DATA;
     else if (name === 'fetchPage') {

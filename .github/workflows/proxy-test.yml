@@ -4,11 +4,21 @@ on:
   push:
     paths:
       - 'proxy/**'
+      - 'scripts/**'
+      - 'server.json'
+      - 'server.mcp-proxy.json'
+      - 'smithery.yaml'
       - '.github/workflows/proxy-test.yml'
+      - '.github/workflows/release.yml'
   pull_request:
     paths:
       - 'proxy/**'
+      - 'scripts/**'
+      - 'server.json'
+      - 'server.mcp-proxy.json'
+      - 'smithery.yaml'
       - '.github/workflows/proxy-test.yml'
+      - '.github/workflows/release.yml'
 
 jobs:
   test:
@@ -27,5 +37,8 @@ jobs:
       - name: Install, build, and test the MCP proxy
         working-directory: proxy
         run: |
-          npm install /tmp/cerberus-core
+          npm install --no-save --no-package-lock yaml typescript @types/node
+          npm install --no-save --no-package-lock /tmp/cerberus-core
           npm test
+          npm run pack:check
+          node ../scripts/pack-mcpb.mjs

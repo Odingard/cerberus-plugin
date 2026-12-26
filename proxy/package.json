@@ -16,7 +16,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test --test-force-exit tests/*.test.mjs",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "pack:check": "npm run build && node scripts/check-pack.mjs"
   },
   "engines": {
     "node": ">=20.11.0"
@@ -30,13 +31,14 @@
   ],
   "author": "Odingard Security LLC",
   "license": "MIT",
+  "mcpName": "io.github.andrebyrd-odingard/cerberus-mcp-proxy",
   "repository": {
     "type": "git",
     "url": "https://github.com/Odingard/cerberus-plugin",
     "directory": "proxy"
   },
   "dependencies": {
-    "@cerberus-ai/core": "file:../../tmp/cerberus-src/cerberus-core",
+    "@cerberus-ai/core": "3.2.0",
     "yaml": "^2.7.0"
   },
   "devDependencies": {

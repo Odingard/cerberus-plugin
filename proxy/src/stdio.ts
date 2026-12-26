@@ -10,11 +10,14 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import {
   extractToolResultText,
   FrameReader,
+  hasRequestId,
   isJsonRpcMessage,
   isNotification,
   isRequest,
   isResponse,
+  jsonRpcError,
   jsonRpcResult,
+  parseToolCallParams,
   writeFrame,
   type JsonRpcMessage,
 } from './jsonrpc.js';
@@ -42,13 +45,13 @@ export async function runStdioProxy(command: string, args: string[], policy: Mcp
   });
 
   const pending = new Map<string, Pending>();
-  const inspector = new SessionInspector(policy, async (name, toolArgs) => {
+  const inspector = new SessionInspector(policy, async (name, toolArgs, forwardParams) => {
     const id = `cerberus-fwd-${nextForwardId()}`;
     const response = await forwardRequest(child, pending, {
       jsonrpc: '2.0',
       id,
       method: 'tools/call',
-      params: { name, arguments: toolArgs },
+      params: forwardParams ?? { name, arguments: toolArgs },
     });
     if (response.error) {
       return { raw: response, text: JSON.stringify(response.error) };
@@ -199,28 +202,17 @@ async function dispatchClientMessage(
     return undefined;
   }
 
-  if (isNotification(raw) || (!isRequest(raw) && !isResponse(raw))) {
-    if (child.stdin) writeFrame(child.stdin, raw);
-    return undefined;
-  }
-
-  if (isResponse(raw)) {
-    if (child.stdin) writeFrame(child.stdin, raw);
-    return undefined;
-  }
-
   if (raw.method === 'tools/call') {
-    const params = raw.params;
-    const name = isJsonRpcMessage(params) && typeof (params as { name?: unknown }).name === 'string'
-      ? (params as { name: string }).name
-      : isObjectName(params);
-    const args = extractArgs(params);
-    if (!name) {
-      if (child.stdin) writeFrame(child.stdin, raw);
+    if (!hasRequestId(raw)) {
+      log('rejected uninspected tools/call with missing or null id');
       return undefined;
     }
+    const parsed = parseToolCallParams(raw.params);
+    if ('error' in parsed) {
+      return jsonRpcError(raw.id, -32602, parsed.error);
+    }
     try {
-      const decision = await inspector.handleToolCall(name, args);
+      const decision = await inspector.handleToolCall(parsed.name, parsed.arguments, parsed.forwardParams);
       return jsonRpcResult(raw.id, decision.result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -229,6 +221,16 @@ async function dispatchClientMessage(
         content: [{ type: 'text', text: `Cerberus proxy error: ${message}` }],
       });
     }
+  }
+
+  if (isNotification(raw) || (!isRequest(raw) && !isResponse(raw))) {
+    if (child.stdin) writeFrame(child.stdin, raw);
+    return undefined;
+  }
+
+  if (isResponse(raw)) {
+    if (child.stdin) writeFrame(child.stdin, raw);
+    return undefined;
   }
 
   if (raw.method === 'tools/list') {
@@ -252,19 +254,3 @@ async function dispatchClientMessage(
   }
 }
 
-function isObjectName(params: unknown): string | undefined {
-  if (params && typeof params === 'object' && 'name' in params && typeof (params as { name: unknown }).name === 'string') {
-    return (params as { name: string }).name;
-  }
-  return undefined;
-}
-
-function extractArgs(params: unknown): Record<string, unknown> {
-  if (params && typeof params === 'object' && 'arguments' in params) {
-    const args = (params as { arguments: unknown }).arguments;
-    if (args && typeof args === 'object' && !Array.isArray(args)) {
-      return args as Record<string, unknown>;
-    }
-  }
-  return {};
-}

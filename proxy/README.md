@@ -67,12 +67,14 @@ Without a file, name heuristics label obvious data sources, fetches, and outboun
 ## Develop
 
 ```bash
-# Until npm publishes 3.2.0:
+# Until npm publishes 3.2.0, install the local core build without rewriting package.json:
 git clone https://github.com/Odingard/cerberus-core /tmp/cerberus-core
 cd /tmp/cerberus-core && npm ci && npm run build
 cd proxy
-npm install /tmp/cerberus-core
+npm install yaml
+npm install --no-save /tmp/cerberus-core
 npm test
+npm run pack:check
 ```
 
 Requires Node 20.11 or newer.

@@ -23,6 +23,8 @@ No npm install is needed: Cerberus is bundled into `server/cerberus-mcp.bundle.m
 
 To guard your own application, add the library: `npm install @cerberus-ai/core` or `pip install cerberus-ai`.
 
+To wrap an existing MCP server, run `npx @cerberus-ai/mcp-proxy -- <original command>`. The proxy scans `tools/list` and blocks trifecta `tools/call` before forwarding. It requires `@cerberus-ai/core` 3.2.0.
+
 ## Tools
 
 - `cerberus_assess_session`: checks a session of recorded tool calls, plus an optional proposed next call, against Cerberus session state. Returns the verdict for each turn: risk vector (L1 private data, L2 untrusted content, L3 outbound), score, action, blocked, executorRan and signals.

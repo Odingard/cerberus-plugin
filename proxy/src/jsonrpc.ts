@@ -86,6 +86,29 @@ export function jsonRpcError(id: JsonRpcId | undefined, code: number, message: s
   return { jsonrpc: '2.0', id: id ?? null, error: { code, message } };
 }
 
+export function hasRequestId(msg: JsonRpcMessage): boolean {
+  return msg.id !== undefined && msg.id !== null;
+}
+
+export interface ParsedToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+  forwardParams: Record<string, unknown>;
+}
+
+/** Parse tools/call params and keep extra fields such as _meta and task. */
+export function parseToolCallParams(params: unknown): ParsedToolCall | { error: string } {
+  if (!isObject(params) || typeof params.name !== 'string' || params.name.length === 0) {
+    return { error: 'tools/call requires a non-empty tool name' };
+  }
+  const args = isObject(params.arguments) ? params.arguments : {};
+  return {
+    name: params.name,
+    arguments: args,
+    forwardParams: { ...params, name: params.name, arguments: args },
+  };
+}
+
 /**
  * Incremental MCP stdio reader. Accepts newline-delimited JSON and
  * Content-Length framed messages.

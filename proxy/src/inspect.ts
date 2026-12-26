@@ -4,6 +4,7 @@
  * tools/list responses are scanned with scanToolDescriptions.
  * tools/call is mapped onto guard(): outbound trifecta calls are
  * interrupted in preflight, before the upstream executor runs.
+ * Catalog rebuilds share the same serial queue as tool calls.
  */
 
 import { guard, scanToolDescriptions } from '@cerberus-ai/core';
@@ -20,6 +21,7 @@ export interface ForwardedToolResult {
 export type ToolForwarder = (
   name: string,
   args: Record<string, unknown>,
+  forwardParams?: Record<string, unknown>,
 ) => Promise<ForwardedToolResult>;
 
 export interface CallDecision {
@@ -41,6 +43,7 @@ export class SessionInspector {
   private replayText = '';
   private lastRaw: unknown = undefined;
   private chain: Promise<unknown> = Promise.resolve();
+  private pendingForwardParams: Record<string, unknown> | undefined;
   lastScan: readonly ToolPoisoningResult[] = [];
 
   constructor(
@@ -48,7 +51,33 @@ export class SessionInspector {
     private readonly forwardTool: ToolForwarder,
   ) {}
 
-  async scanAndRememberTools(tools: unknown): Promise<readonly ToolPoisoningResult[]> {
+  scanAndRememberTools(tools: unknown): Promise<readonly ToolPoisoningResult[]> {
+    return this.enqueue(() => this.scanAndRememberToolsSerial(tools));
+  }
+
+  handleToolCall(
+    name: string,
+    args: Record<string, unknown>,
+    forwardParams?: Record<string, unknown>,
+  ): Promise<CallDecision> {
+    return this.enqueue(() => this.handleToolCallSerial(name, args, forwardParams));
+  }
+
+  destroy(): void {
+    this.guarded?.destroy();
+    this.guarded = null;
+  }
+
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(work, work);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async scanAndRememberToolsSerial(tools: unknown): Promise<readonly ToolPoisoningResult[]> {
     const catalog = normalizeCatalog(tools);
     for (const tool of catalog) this.catalog.set(tool.name, tool);
     const scan = scanToolDescriptions(
@@ -69,76 +98,70 @@ export class SessionInspector {
       }
     }
     try {
-      await this.rebuildGuard();
+      await this.rebuildGuardNow();
     } catch (err) {
       log(`tools/list guard rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     return scan;
   }
 
-  handleToolCall(name: string, args: Record<string, unknown>): Promise<CallDecision> {
-    const run = this.chain.then(() => this.handleToolCallSerial(name, args));
-    this.chain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
-
-  destroy(): void {
-    this.guarded?.destroy();
-    this.guarded = null;
-  }
-
   private async handleToolCallSerial(
     name: string,
     args: Record<string, unknown>,
+    forwardParams?: Record<string, unknown>,
   ): Promise<CallDecision> {
-    if (!this.catalog.has(name)) {
-      this.catalog.set(name, { name });
-      await this.rebuildGuard();
-    } else if (!this.guarded) {
-      await this.rebuildGuard();
-    } else if (this.rebuildPromise) {
-      await this.rebuildPromise;
+    try {
+      if (!this.catalog.has(name)) {
+        this.catalog.set(name, { name });
+        await this.rebuildGuardNow();
+      } else if (!this.guarded) {
+        await this.rebuildGuardNow();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      log(`fail closed: guard rebuild failed for ${name}: ${message}`);
+      return {
+        blocked: true,
+        result: toolErrorResult(`[Cerberus] Tool call blocked before execution — guard unavailable`),
+      };
     }
 
     const executor = this.guarded?.executors[name];
     if (!executor) {
-      const forwarded = await this.forwardTool(name, args);
-      this.history.push({ tool: name, args, resultText: forwarded.text });
-      return { blocked: false, result: forwarded.raw };
+      log(`fail closed: no guarded executor for ${name}`);
+      return {
+        blocked: true,
+        result: toolErrorResult(`[Cerberus] Tool call blocked before execution — no guarded executor`),
+      };
     }
 
     this.lastRaw = undefined;
-    const returned = await executor(args);
-    const outcome = this.guarded?.getLastOutcome();
-    if (outcome?.blocked) {
-      log(
-        `blocked tools/call ${name} before forward=${outcome.executorRan === false} score=${outcome.score} phase=${outcome.phase}`,
-      );
-      return { blocked: true, result: toolErrorResult(returned) };
+    this.pendingForwardParams = forwardParams;
+    try {
+      const returned = await executor(args);
+      const outcome = this.guarded?.getLastOutcome();
+      if (outcome?.blocked) {
+        log(
+          `blocked tools/call ${name} before forward=${outcome.executorRan === false} score=${outcome.score} phase=${outcome.phase}`,
+        );
+        return { blocked: true, result: toolErrorResult(returned) };
+      }
+
+      const raw = this.lastRaw ?? {
+        content: [{ type: 'text', text: returned }],
+      };
+      this.history.push({ tool: name, args, resultText: extractToolResultText(raw) });
+      return { blocked: false, result: raw };
+    } finally {
+      this.pendingForwardParams = undefined;
     }
-
-    const raw = this.lastRaw ?? {
-      content: [{ type: 'text', text: returned }],
-    };
-    this.history.push({ tool: name, args, resultText: extractToolResultText(raw) });
-    return { blocked: false, result: raw };
-  }
-
-  private rebuildPromise: Promise<void> | null = null;
-
-  private rebuildGuard(): Promise<void> {
-    this.rebuildPromise = this.rebuildGuardNow();
-    return this.rebuildPromise;
   }
 
   private async rebuildGuardNow(): Promise<void> {
     this.guarded?.destroy();
+    this.guarded = null;
     const tools = [...this.catalog.values()];
     if (tools.length === 0) {
-      this.guarded = null;
       return;
     }
 
@@ -171,7 +194,7 @@ export class SessionInspector {
 
   private async runExecutor(name: string, args: Record<string, unknown>): Promise<string> {
     if (this.replaying) return this.replayText;
-    const forwarded = await this.forwardTool(name, args);
+    const forwarded = await this.forwardTool(name, args, this.pendingForwardParams);
     this.lastRaw = forwarded.raw;
     return forwarded.text;
   }
