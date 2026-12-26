@@ -57,7 +57,7 @@ Wrap any MCP server so Cerberus inspects tool calls before they run:
 npx @cerberus-ai/mcp-proxy -- node path/to/server.js
 ```
 
-The proxy package is `@cerberus-ai/mcp-proxy`. It depends on `@cerberus-ai/core` 3.2.0. npm still serves core 3.1.2, so do not publish the proxy until 3.2.0 is on npm or the 3.2.0 build is bundled. Registry metadata for the proxy is in `server.mcp-proxy.json`. Smithery stdio startup for this plugin is in `smithery.yaml`.
+The proxy package is `@cerberus-ai/mcp-proxy`. It depends on `@cerberus-ai/core` 3.2.0, which is now on npm. Publishing a GitHub Release tagged `mcp-proxy-v<proxy version>` publishes the proxy to npm and attaches the tarball without overwriting an existing asset. Other tags, including `v0.1.0`, do not publish the proxy. Manual `workflow_dispatch` publish is unchanged. The existing MCP Registry listing `io.github.andrebyrd-odingard/cerberus` is updated separately by its owner. Registry metadata for the proxy is also in `server.mcp-proxy.json`. Smithery stdio startup for this plugin is in `smithery.yaml`.
 
 ## Try it
 

@@ -7,6 +7,8 @@ on:
         description: Publish npm and GitHub release artifacts. Leave false to pack and verify only.
         type: boolean
         default: false
+  release:
+    types: [published]
   push:
     tags:
       - 'v*'
@@ -24,16 +26,24 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
-      - name: Build cerberus-core main for proxy verification
+      - name: Decide whether this event may publish the proxy
+        id: gate
+        env:
+          PUBLISH_INPUT: ${{ inputs.publish }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: node scripts/proxy-release-gate.mjs
+      - name: Install published @cerberus-ai/core for proxy verification
         run: |
-          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
-          cd /tmp/cerberus-core
-          npm ci
-          npm run build
+          core_version=$(node -p "require('./proxy/package.json').dependencies['@cerberus-ai/core']")
+          published=$(npm view "@cerberus-ai/core@${core_version}" version)
+          if [ "$published" != "$core_version" ]; then
+            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
+            exit 1
+          fi
       - name: Test and pack the MCP proxy
         working-directory: proxy
         run: |
-          CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+          npm install --no-package-lock
           npm test
           npm run pack:check
           npm pack
@@ -47,17 +57,38 @@ jobs:
             proxy/*.tgz
             *.mcpb
       - name: Publish npm package
-        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        if: steps.gate.outputs.publish == 'true'
         working-directory: proxy
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          core_version=$(npm view @cerberus-ai/core@3.2.0 version)
-          if [ "$core_version" != "3.2.0" ]; then
-            echo "@cerberus-ai/core 3.2.0 must be published before @cerberus-ai/mcp-proxy 0.1.0"
+          core_version=$(node -p "require('./package.json').dependencies['@cerberus-ai/core']")
+          published=$(npm view "@cerberus-ai/core@${core_version}" version)
+          if [ "$published" != "$core_version" ]; then
+            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
             exit 1
           fi
           npm publish --access public
+      - name: Attach proxy tarball to the matching GitHub release
+        if: github.event_name == 'release' && steps.gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          shopt -s nullglob
+          assets=(proxy/*.tgz)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "No proxy tarball was packed."
+            exit 1
+          fi
+          for asset in "${assets[@]}"; do
+            name=$(basename "$asset")
+            if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              echo "Keeping existing release asset ${RELEASE_TAG}/${name}; refusing to overwrite it."
+              continue
+            fi
+            gh release upload "$RELEASE_TAG" "$asset"
+          done
       - name: Publish GitHub release artifacts
         if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:

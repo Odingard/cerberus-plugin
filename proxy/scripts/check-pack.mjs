@@ -28,6 +28,9 @@ try {
   if (packedPkg.dependencies['@cerberus-ai/core'] !== '3.2.0') {
     throw new Error('packed package.json does not pin @cerberus-ai/core 3.2.0');
   }
+  if (packedPkg.mcpName !== 'io.github.andrebyrd-odingard/cerberus') {
+    throw new Error('packed package.json mcpName must match the existing registry listing');
+  }
   if (JSON.stringify(packedPkg).includes('file:')) {
     throw new Error('packed package.json contains a local file: dependency');
   }

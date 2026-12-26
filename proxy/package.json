@@ -31,7 +31,7 @@
   ],
   "author": "Odingard Security LLC",
   "license": "MIT",
-  "mcpName": "io.github.andrebyrd-odingard/cerberus-mcp-proxy",
+  "mcpName": "io.github.andrebyrd-odingard/cerberus",
   "repository": {
     "type": "git",
     "url": "https://github.com/Odingard/cerberus-plugin",
