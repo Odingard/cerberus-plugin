@@ -33,8 +33,7 @@ jobs:
       - name: Test and pack the MCP proxy
         working-directory: proxy
         run: |
-          npm install --no-save --no-package-lock yaml typescript @types/node
-          npm install --no-save --no-package-lock /tmp/cerberus-core
+          CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
           npm test
           npm run pack:check
           npm pack
@@ -53,10 +52,22 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public
-      - name: Create GitHub release with MCPB
+      - name: Publish GitHub release artifacts
         if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version=$(node -p "require('./plugin.json').version")
-          gh release create "v${version}" ./*.mcpb --title "Cerberus ${version}" --generate-notes
+          plugin_version=$(node -p "require('./plugin.json').version")
+          proxy_version=$(node -p "require('./proxy/package.json').version")
+          plugin_tag="v${plugin_version}"
+          proxy_tag="mcp-proxy-v${proxy_version}"
+          if gh release view "$plugin_tag" >/dev/null 2>&1; then
+            gh release upload "$plugin_tag" ./*.mcpb --clobber
+          else
+            gh release create "$plugin_tag" ./*.mcpb --title "Cerberus ${plugin_version}" --generate-notes
+          fi
+          if gh release view "$proxy_tag" >/dev/null 2>&1; then
+            gh release upload "$proxy_tag" proxy/*.tgz --clobber
+          else
+            gh release create "$proxy_tag" proxy/*.tgz --title "Cerberus MCP proxy ${proxy_version}" --generate-notes
+          fi

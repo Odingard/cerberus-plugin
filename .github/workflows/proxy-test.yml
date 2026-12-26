@@ -37,8 +37,7 @@ jobs:
       - name: Install, build, and test the MCP proxy
         working-directory: proxy
         run: |
-          npm install --no-save --no-package-lock yaml typescript @types/node
-          npm install --no-save --no-package-lock /tmp/cerberus-core
+          CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
           npm test
           npm run pack:check
           node ../scripts/pack-mcpb.mjs

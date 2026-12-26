@@ -71,8 +71,7 @@ Without a file, name heuristics label obvious data sources, fetches, and outboun
 git clone https://github.com/Odingard/cerberus-core /tmp/cerberus-core
 cd /tmp/cerberus-core && npm ci && npm run build
 cd proxy
-npm install yaml
-npm install --no-save /tmp/cerberus-core
+CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
 npm test
 npm run pack:check
 ```

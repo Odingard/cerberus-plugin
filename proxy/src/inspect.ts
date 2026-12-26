@@ -182,11 +182,18 @@ export class SessionInspector {
     if (this.history.length === 0) return;
     this.replaying = true;
     try {
+      if (process.env.CERBERUS_MCP_PROXY_TEST_FAIL_REPLAY === '1') {
+        throw new Error('simulated history replay failure');
+      }
       for (const entry of this.history) {
         this.replayText = entry.resultText;
         const replayExec = this.guarded.executors[entry.tool];
         if (replayExec) await replayExec(entry.args);
       }
+    } catch (err) {
+      this.guarded?.destroy();
+      this.guarded = null;
+      throw err;
     } finally {
       this.replaying = false;
     }
