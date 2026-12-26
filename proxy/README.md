@@ -2,7 +2,7 @@
 
 Inline MCP proxy for stdio and Streamable HTTP. It sits between an MCP client and an MCP server, scans `tools/list` descriptions, and blocks Lethal Trifecta exfiltration **before** forwarding `tools/call`.
 
-Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core). The blocking defaults this proxy relies on (`alertMode: interrupt`, unlabeled non-outbound tools treated as untrusted for L2) shipped in cerberus-core 3.2.0. npm still serves 3.1.2, so install and test against the current [Odingard/cerberus-core](https://github.com/Odingard/cerberus-core) main source until 3.2.0 is published.
+Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 3.2.0. The blocking defaults this proxy relies on are `alertMode: interrupt` and unlabeled non-outbound tools treated as untrusted for L2.
 
 ## Run
 
@@ -67,11 +67,7 @@ Without a file, name heuristics label obvious data sources, fetches, and outboun
 ## Develop
 
 ```bash
-# Until npm publishes 3.2.0, install the local core build without rewriting package.json:
-git clone https://github.com/Odingard/cerberus-core /tmp/cerberus-core
-cd /tmp/cerberus-core && npm ci && npm run build
-cd proxy
-CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+npm install
 npm test
 npm run pack:check
 ```

@@ -7,6 +7,8 @@ on:
         description: Publish npm and GitHub release artifacts. Leave false to pack and verify only.
         type: boolean
         default: false
+  release:
+    types: [published]
   push:
     tags:
       - 'v*'
@@ -18,22 +20,32 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-latest
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.44
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
-      - name: Build cerberus-core main for proxy verification
+      - name: Decide whether this event may publish the proxy
+        id: gate
+        env:
+          PUBLISH_INPUT: ${{ inputs.publish }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: node scripts/proxy-release-gate.mjs
+      - name: Install published @cerberus-ai/core for proxy verification
         run: |
-          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
-          cd /tmp/cerberus-core
-          npm ci
-          npm run build
+          core_version=$(node -p "require('./proxy/package.json').dependencies['@cerberus-ai/core']")
+          published=$(npm view "@cerberus-ai/core@${core_version}" version)
+          if [ "$published" != "$core_version" ]; then
+            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
+            exit 1
+          fi
       - name: Test and pack the MCP proxy
         working-directory: proxy
         run: |
-          CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+          npm install --no-package-lock
           npm test
           npm run pack:check
           npm pack
@@ -47,17 +59,38 @@ jobs:
             proxy/*.tgz
             *.mcpb
       - name: Publish npm package
-        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        if: steps.gate.outputs.publish == 'true'
         working-directory: proxy
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          core_version=$(npm view @cerberus-ai/core@3.2.0 version)
-          if [ "$core_version" != "3.2.0" ]; then
-            echo "@cerberus-ai/core 3.2.0 must be published before @cerberus-ai/mcp-proxy 0.1.0"
+          core_version=$(node -p "require('./package.json').dependencies['@cerberus-ai/core']")
+          published=$(npm view "@cerberus-ai/core@${core_version}" version)
+          if [ "$published" != "$core_version" ]; then
+            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
             exit 1
           fi
           npm publish --access public
+      - name: Attach proxy tarball to the matching GitHub release
+        if: github.event_name == 'release' && steps.gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          shopt -s nullglob
+          assets=(proxy/*.tgz)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "No proxy tarball was packed."
+            exit 1
+          fi
+          for asset in "${assets[@]}"; do
+            name=$(basename "$asset")
+            if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              echo "Keeping existing release asset ${RELEASE_TAG}/${name}; refusing to overwrite it."
+              continue
+            fi
+            gh release upload "$RELEASE_TAG" "$asset"
+          done
       - name: Publish GitHub release artifacts
         if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:
@@ -88,3 +121,29 @@ jobs:
           }
           publish_assets "$plugin_tag" "Cerberus ${plugin_version}" ./*.mcpb
           publish_assets "$proxy_tag" "Cerberus MCP proxy ${proxy_version}" proxy/*.tgz
+      - name: Install cosign
+        if: github.event_name == 'release' && steps.gate.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Publish existing MCP Registry listing
+        if: github.event_name == 'release' && steps.gate.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          server_name=$(node -p "require('./server.json').name")
+          if [ "$server_name" != "io.github.andrebyrd-odingard/cerberus" ]; then
+            echo "Refusing to publish unexpected registry name: ${server_name}"
+            exit 1
+          fi
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish ./server.json
