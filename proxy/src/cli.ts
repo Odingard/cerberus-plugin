@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+/**
+ * cerberus-mcp-proxy — inline MCP proxy for stdio and Streamable HTTP.
+ *
+ *   cerberus-mcp-proxy -- node path/to/server.js
+ *   cerberus-mcp-proxy --listen 4100 --upstream https://server/mcp
+ */
+
+import { redirectConsoleToStderr, log } from './log.js';
+import { loadPolicy } from './policy.js';
+import { runStdioProxy } from './stdio.js';
+import { runHttpProxy } from './http.js';
+
+redirectConsoleToStderr();
+
+interface CliOptions {
+  policy?: string;
+  listen?: number;
+  host: string;
+  upstream?: string;
+  command?: string;
+  args: string[];
+  help: boolean;
+}
+
+function parseArgs(argv: string[]): CliOptions {
+  const options: CliOptions = { host: '127.0.0.1', args: [], help: false };
+  const rest = [...argv];
+  while (rest.length > 0) {
+    const token = rest.shift();
+    if (token === undefined) break;
+    if (token === '--') {
+      options.command = rest.shift();
+      options.args = rest;
+      break;
+    }
+    if (token === '--help' || token === '-h') {
+      options.help = true;
+      continue;
+    }
+    if (token === '--policy') {
+      options.policy = rest.shift();
+      continue;
+    }
+    if (token === '--listen') {
+      options.listen = Number(rest.shift());
+      continue;
+    }
+    if (token === '--host') {
+      options.host = rest.shift() ?? options.host;
+      continue;
+    }
+    if (token === '--upstream') {
+      options.upstream = rest.shift();
+      continue;
+    }
+    throw new Error(`Unknown argument: ${token}`);
+  }
+  return options;
+}
+
+function printHelp(): void {
+  process.stderr.write(`cerberus-mcp-proxy — inline Cerberus guard for MCP servers
+
+stdio:
+  cerberus-mcp-proxy [--policy cerberus.mcp.yml] -- <command> [args...]
+
+Streamable HTTP:
+  cerberus-mcp-proxy --listen 4100 --upstream https://server/mcp [--policy cerberus.mcp.yml]
+
+Client config:
+  "command": "npx",
+  "args": ["-y", "@cerberus-ai/mcp-proxy", "--", "<original command>", "<original args>"]
+`);
+}
+
+async function main(): Promise<void> {
+  let options: CliOptions;
+  try {
+    options = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    log(err instanceof Error ? err.message : String(err));
+    printHelp();
+    process.exit(2);
+    return;
+  }
+
+  if (options.help) {
+    printHelp();
+    process.exit(0);
+    return;
+  }
+
+  const policy = loadPolicy(options.policy);
+  if (policy.sourcePath) log(`loaded policy ${policy.sourcePath}`);
+  else log('no cerberus.mcp.yml found; using 3.2.0 defaults plus name heuristics');
+
+  if (options.listen !== undefined) {
+    if (!options.upstream) {
+      log('--listen requires --upstream');
+      process.exit(2);
+      return;
+    }
+    if (!Number.isInteger(options.listen) || options.listen <= 0) {
+      log('--listen must be a positive port');
+      process.exit(2);
+      return;
+    }
+    await runHttpProxy({
+      listenHost: options.host,
+      listenPort: options.listen,
+      upstream: options.upstream,
+      policy,
+    });
+    return;
+  }
+
+  if (!options.command) {
+    printHelp();
+    process.exit(2);
+    return;
+  }
+
+  const code = await runStdioProxy(options.command, options.args, policy);
+  process.exit(code);
+}
+
+main().catch((err) => {
+  log(err instanceof Error ? err.stack ?? err.message : String(err));
+  process.exit(1);
+});

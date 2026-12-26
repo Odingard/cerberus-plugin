@@ -16,6 +16,7 @@ Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 
 | Skill `cerberus-explain-verdict` | Explains a verdict in plain language. |
 | Skill `cerberus-attack-replay-demo` | Runs and explains the demo. |
 | Skill `cerberus-analyze-session` | Turns a session transcript into an assessment. |
+| `proxy/` (`@cerberus-ai/mcp-proxy`) | Inline MCP proxy for stdio and Streamable HTTP. Scans `tools/list` and blocks trifecta `tools/call` before forwarding. See `proxy/README.md`. |
 
 ## Layout
 
@@ -26,6 +27,10 @@ cerberus-plugin/
 ├── server/
 │   ├── cerberus-mcp.bundle.mjs  MCP server with @cerberus-ai/core 3.1.2 bundled in
 │   └── cerberus-mcp.mjs         server source
+├── proxy/               inline MCP proxy (stdio + Streamable HTTP)
+├── smithery.yaml        Smithery stdio start command
+├── server.json          Official MCP Registry metadata
+├── server.mcp-proxy.json  Registry metadata for the inline proxy
 ├── LICENSE              MIT
 ├── THIRD_PARTY_LICENSES.md  licenses of the bundled packages
 ├── assets/logo.png      square Cerberus logo
@@ -43,6 +48,16 @@ cerberus-plugin/
 3. Add the plugin to your agent client, or point the client's MCP config at `node <plugin folder>/server/cerberus-mcp.bundle.mjs`.
 
 Requires Node 20.11 or newer. All checks run locally.
+
+## Inline MCP proxy
+
+Wrap any MCP server so Cerberus inspects tool calls before they run:
+
+```bash
+npx @cerberus-ai/mcp-proxy -- node path/to/server.js
+```
+
+The proxy package is `@cerberus-ai/mcp-proxy`. It depends on `@cerberus-ai/core` 3.2.0. npm still serves core 3.1.2, so do not publish the proxy until 3.2.0 is on npm or the 3.2.0 build is bundled. Registry metadata for the proxy is in `server.mcp-proxy.json`. Smithery stdio startup for this plugin is in `smithery.yaml`.
 
 ## Try it
 

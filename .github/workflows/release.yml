@@ -1,0 +1,73 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish npm and GitHub release artifacts. Leave false to pack and verify only.
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Build cerberus-core main for proxy verification
+        run: |
+          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
+          cd /tmp/cerberus-core
+          npm ci
+          npm run build
+      - name: Test and pack the MCP proxy
+        working-directory: proxy
+        run: |
+          CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+          npm test
+          npm run pack:check
+          npm pack
+      - name: Pack the plugin MCPB
+        run: node scripts/pack-mcpb.mjs
+      - name: Upload pack artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cerberus-release-packs
+          path: |
+            proxy/*.tgz
+            *.mcpb
+      - name: Publish npm package
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        working-directory: proxy
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+      - name: Publish GitHub release artifacts
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          plugin_version=$(node -p "require('./plugin.json').version")
+          proxy_version=$(node -p "require('./proxy/package.json').version")
+          plugin_tag="v${plugin_version}"
+          proxy_tag="mcp-proxy-v${proxy_version}"
+          if gh release view "$plugin_tag" >/dev/null 2>&1; then
+            gh release upload "$plugin_tag" ./*.mcpb --clobber
+          else
+            gh release create "$plugin_tag" ./*.mcpb --title "Cerberus ${plugin_version}" --generate-notes
+          fi
+          if gh release view "$proxy_tag" >/dev/null 2>&1; then
+            gh release upload "$proxy_tag" proxy/*.tgz --clobber
+          else
+            gh release create "$proxy_tag" proxy/*.tgz --title "Cerberus MCP proxy ${proxy_version}" --generate-notes
+          fi

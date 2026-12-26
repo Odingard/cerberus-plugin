@@ -1,0 +1,48 @@
+{
+  "name": "@cerberus-ai/mcp-proxy",
+  "version": "0.1.0",
+  "description": "Inline MCP proxy that blocks Lethal Trifecta exfiltration before forwarding tools/call, and scans tools/list descriptions.",
+  "type": "module",
+  "main": "./dist/cli.js",
+  "types": "./dist/cli.d.ts",
+  "bin": {
+    "cerberus-mcp-proxy": "./dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "cerberus.mcp.yml.example"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-force-exit tests/*.test.mjs",
+    "prepublishOnly": "npm run build",
+    "pack:check": "npm run build && node scripts/check-pack.mjs"
+  },
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "keywords": [
+    "cerberus",
+    "mcp",
+    "mcp-proxy",
+    "ai-security",
+    "lethal-trifecta"
+  ],
+  "author": "Odingard Security LLC",
+  "license": "MIT",
+  "mcpName": "io.github.andrebyrd-odingard/cerberus-mcp-proxy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Odingard/cerberus-plugin",
+    "directory": "proxy"
+  },
+  "dependencies": {
+    "@cerberus-ai/core": "3.2.0",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.3"
+  }
+}

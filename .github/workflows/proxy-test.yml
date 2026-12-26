@@ -1,0 +1,43 @@
+name: proxy-test
+
+on:
+  push:
+    paths:
+      - 'proxy/**'
+      - 'scripts/**'
+      - 'server.json'
+      - 'server.mcp-proxy.json'
+      - 'smithery.yaml'
+      - '.github/workflows/proxy-test.yml'
+      - '.github/workflows/release.yml'
+  pull_request:
+    paths:
+      - 'proxy/**'
+      - 'scripts/**'
+      - 'server.json'
+      - 'server.mcp-proxy.json'
+      - 'smithery.yaml'
+      - '.github/workflows/proxy-test.yml'
+      - '.github/workflows/release.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build cerberus-core main (3.2.0; npm still serves 3.1.2)
+        run: |
+          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
+          cd /tmp/cerberus-core
+          npm ci
+          npm run build
+      - name: Install, build, and test the MCP proxy
+        working-directory: proxy
+        run: |
+          CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+          npm test
+          npm run pack:check
+          node ../scripts/pack-mcpb.mjs
