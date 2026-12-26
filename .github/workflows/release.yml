@@ -51,7 +51,13 @@ jobs:
         working-directory: proxy
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
+        run: |
+          core_version=$(npm view @cerberus-ai/core@3.2.0 version)
+          if [ "$core_version" != "3.2.0" ]; then
+            echo "@cerberus-ai/core 3.2.0 must be published before @cerberus-ai/mcp-proxy 0.1.0"
+            exit 1
+          fi
+          npm publish --access public
       - name: Publish GitHub release artifacts
         if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:
@@ -61,13 +67,24 @@ jobs:
           proxy_version=$(node -p "require('./proxy/package.json').version")
           plugin_tag="v${plugin_version}"
           proxy_tag="mcp-proxy-v${proxy_version}"
-          if gh release view "$plugin_tag" >/dev/null 2>&1; then
-            gh release upload "$plugin_tag" ./*.mcpb --clobber
-          else
-            gh release create "$plugin_tag" ./*.mcpb --title "Cerberus ${plugin_version}" --generate-notes
-          fi
-          if gh release view "$proxy_tag" >/dev/null 2>&1; then
-            gh release upload "$proxy_tag" proxy/*.tgz --clobber
-          else
-            gh release create "$proxy_tag" proxy/*.tgz --title "Cerberus MCP proxy ${proxy_version}" --generate-notes
-          fi
+          publish_assets() {
+            local tag="$1"
+            local title="$2"
+            shift 2
+            if gh release view "$tag" >/dev/null 2>&1; then
+              local asset
+              for asset in "$@"; do
+                local name
+                name=$(basename "$asset")
+                if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+                  echo "Keeping existing release asset ${tag}/${name}; refusing to overwrite it."
+                  continue
+                fi
+                gh release upload "$tag" "$asset"
+              done
+            else
+              gh release create "$tag" "$@" --title "$title" --generate-notes
+            fi
+          }
+          publish_assets "$plugin_tag" "Cerberus ${plugin_version}" ./*.mcpb
+          publish_assets "$proxy_tag" "Cerberus MCP proxy ${proxy_version}" proxy/*.tgz
