@@ -68,3 +68,7 @@ The Cerberus MCP server is listed on [Glama](https://glama.ai/mcp/servers/Odinga
 ## License
 
 MIT, same as Cerberus core.
+
+## Community
+
+Questions, setup help, and discussion with other Cerberus users: join the [Odingard Security Discord](https://discord.gg/nRV9pp94Q8).
