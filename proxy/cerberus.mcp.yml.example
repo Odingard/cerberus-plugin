@@ -1,0 +1,17 @@
+# Optional Cerberus MCP proxy policy.
+# Without this file, unlabeled non-outbound tools follow @cerberus-ai/core 3.2.0
+# defaults (unknownToolPolicy: untrusted). Name heuristics still label obvious
+# data sources, untrusted fetches, and outbound channels so L1/L3 can fire.
+
+alertMode: interrupt
+threshold: 3
+unknownToolPolicy: untrusted
+authorizedDestinations:
+  - example.com
+tools:
+  readDatabase:
+    trustLevel: trusted
+  fetchPage:
+    trustLevel: untrusted
+  sendEmail:
+    outbound: true

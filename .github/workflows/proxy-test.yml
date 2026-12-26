@@ -1,0 +1,31 @@
+name: proxy-test
+
+on:
+  push:
+    paths:
+      - 'proxy/**'
+      - '.github/workflows/proxy-test.yml'
+  pull_request:
+    paths:
+      - 'proxy/**'
+      - '.github/workflows/proxy-test.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build cerberus-core main (3.2.0; npm still serves 3.1.2)
+        run: |
+          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
+          cd /tmp/cerberus-core
+          npm ci
+          npm run build
+      - name: Install, build, and test the MCP proxy
+        working-directory: proxy
+        run: |
+          npm install /tmp/cerberus-core
+          npm test

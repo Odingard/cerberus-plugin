@@ -16,6 +16,7 @@ Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 
 | Skill `cerberus-explain-verdict` | Explains a verdict in plain language. |
 | Skill `cerberus-attack-replay-demo` | Runs and explains the demo. |
 | Skill `cerberus-analyze-session` | Turns a session transcript into an assessment. |
+| `proxy/` (`cerberus-mcp-proxy`) | Inline MCP proxy for stdio and Streamable HTTP. Scans `tools/list` and blocks trifecta `tools/call` before forwarding. See `proxy/README.md`. |
 
 ## Layout
 
@@ -26,6 +27,7 @@ cerberus-plugin/
 ├── server/
 │   ├── cerberus-mcp.bundle.mjs  MCP server with @cerberus-ai/core 3.1.2 bundled in
 │   └── cerberus-mcp.mjs         server source
+├── proxy/               inline MCP proxy (stdio + Streamable HTTP)
 ├── LICENSE              MIT
 ├── THIRD_PARTY_LICENSES.md  licenses of the bundled packages
 ├── assets/logo.png      square Cerberus logo

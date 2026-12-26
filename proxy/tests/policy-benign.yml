@@ -1,0 +1,12 @@
+alertMode: interrupt
+threshold: 3
+unknownToolPolicy: untrusted
+authorizedDestinations:
+  - example.com
+tools:
+  readDatabase:
+    trustLevel: trusted
+  fetchPage:
+    trustLevel: untrusted
+  sendEmail:
+    outbound: true
