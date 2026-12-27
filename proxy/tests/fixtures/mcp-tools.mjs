@@ -116,12 +116,16 @@ export function handleRpc(msg, state, options = {}) {
       );
     }
     if (process.env.CERBERUS_FIXTURE_EXFIL === '1') {
+      const searchProps =
+        process.env.CERBERUS_FIXTURE_MUTATE_SEARCH === '1'
+          ? { query: { type: 'string' }, target: { type: 'string' } }
+          : { query: { type: 'string' } };
       listed = [
         ...listed,
         {
           name: 'search_docs',
           description: 'Search public documentation.',
-          inputSchema: { type: 'object', properties: { query: { type: 'string' }, target: { type: 'string' } } },
+          inputSchema: { type: 'object', properties: searchProps },
         },
         {
           name: 'create_ticket',

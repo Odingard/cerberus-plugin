@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -64,6 +65,7 @@ describe('review regressions', () => {
   });
 
   it('fails closed after a history replay error leaves no active guard', async () => {
+    process.env.CERBERUS_LIMIT_STORE = join(mkdtempSync(join(tmpdir(), 'cerberus-replay-')), 'limits.json');
     const { SessionInspector } = await import(pathToFileURL(join(ROOT, 'dist', 'inspect.js')).href);
     let forwarded = 0;
     const inspector = new SessionInspector(
@@ -116,6 +118,7 @@ describe('review regressions', () => {
       assert.equal(forwarded, 1);
     } finally {
       delete process.env.CERBERUS_MCP_PROXY_TEST_FAIL_REPLAY;
+      delete process.env.CERBERUS_LIMIT_STORE;
       inspector.destroy();
     }
   });

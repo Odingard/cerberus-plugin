@@ -6,7 +6,7 @@
  * unclassified and are held by the protect preset.
  */
 
-import { inferCapabilityClass } from '@cerberus-ai/core';
+import { DEFAULT_CUSTOMER_VISIBLE_FIELDS, inferCapabilityClass } from '@cerberus-ai/core';
 import type { ArgumentRole, ToolArgumentSchema, ToolCapabilityClass, ToolPolicySchema } from '@cerberus-ai/core';
 import { isObject } from './jsonrpc.js';
 
@@ -47,7 +47,13 @@ export function schemaFromInput(
     toolName,
     capability,
     arguments: args,
-    ...(capability === 'read-private' ? { confidentiality: 'private' as const, contentTrust: 'trusted' as const } : {}),
+    ...(capability === 'read-private'
+      ? {
+          confidentiality: 'private' as const,
+          contentTrust: 'trusted' as const,
+          customerVisibleFields: DEFAULT_CUSTOMER_VISIBLE_FIELDS,
+        }
+      : {}),
     ...(capability === 'read-untrusted' ? { confidentiality: 'public' as const, contentTrust: 'untrusted' as const } : {}),
   };
 }

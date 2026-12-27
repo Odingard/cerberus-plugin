@@ -16,6 +16,7 @@ import {
   confirmToolCapabilities,
   suggestToolCapabilities,
 } from '@cerberus-ai/core';
+import type { SignedCatalogApproval } from './catalog-store.js';
 import type {
   AlertMode,
   CerberusConfig,
@@ -315,6 +316,7 @@ export function buildGuardSetup(
   policy: McpProxyPolicy,
   extraSchemas: readonly ToolPolicySchema[] = [],
   isReplaying?: () => boolean,
+  approved?: SignedCatalogApproval,
 ): GuardSetup {
   const trust = new Map<string, 'trusted' | 'untrusted'>();
   const outbound = new Set<string>();
@@ -328,21 +330,29 @@ export function buildGuardSetup(
   const confirmed: Record<string, ToolCapabilityClass> = {};
   for (const tool of catalog) {
     const declared = policy.tools[tool.name];
+    const approvedCapability = approved?.capabilities[tool.name];
     if (declared?.outbound === true) outbound.add(tool.name);
     if (declared?.trustLevel) trust.set(tool.name, declared.trustLevel);
 
     const inferred = inferOrDeclaredClass(
       tool.name,
       [...outbound],
-      declared?.capability ?? (declared?.outbound ? 'outbound' : undefined),
+      approvedCapability ?? declared?.capability ?? (declared?.outbound ? 'outbound' : undefined),
     );
-    if (declared?.capability || declared?.outbound || declared?.trustLevel) {
-      confirmed[tool.name] =
+    if (approvedCapability) {
+      confirmed[tool.name] = approvedCapability;
+    } else if (declared?.capability || declared?.outbound || declared?.trustLevel) {
+      const yamlClass =
         declared.capability ??
         (declared.outbound ? 'outbound' : declared.trustLevel === 'trusted' ? 'read-private' : 'read-untrusted');
+      // Working-directory YAML is not catalog approval. Write and send
+      // stay unconfirmed until the owner signs those capabilities.
+      if (!WRITE_OR_SEND.has(yamlClass) || approved) {
+        confirmed[tool.name] = yamlClass;
+      }
     } else if (inferred !== 'unclassified' && !WRITE_OR_SEND.has(inferred)) {
       // Name inference may suggest a read class. Write and send stay
-      // unclassified until an owner declares or approves them.
+      // unclassified until a signed owner approval confirms them.
       confirmed[tool.name] = inferred;
     }
 
@@ -417,7 +427,9 @@ export function buildGuardSetup(
       limits: { ...DEFAULT_RUNTIME_LIMITS, ...policy.limits },
       limitStore: sharedLimitStore(policy, isReplaying),
     },
-    ...(policy.authorizedDestinations ? { authorizedDestinations: policy.authorizedDestinations } : {}),
+    ...(policy.authorizedDestinations || approved?.authorizedDestinations?.length
+      ? { authorizedDestinations: [...(policy.authorizedDestinations ?? []), ...(approved?.authorizedDestinations ?? [])] }
+      : {}),
   };
 
   return { config, outboundTools: [...outbound], memoryTools };

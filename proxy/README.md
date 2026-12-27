@@ -32,18 +32,46 @@ The agent never receives those values. Point the MCP client at this proxy. A cli
 ## What is enforced
 
 - MCP server identity is verified at `initialize`. A pinned `expectedServerId` must match.
-- `tools/list` definitions are hashed and scanned. A later schema change fails closed until the catalog is verified again.
+- `tools/list` definitions are hashed and scanned. A later schema change fails closed until the owner signs a new approval.
+- Write and send capabilities stay unconfirmed until that signed approval. A working-directory policy file is not approval.
 - Unknown tools, poisoned tools, and undeclared arguments are rejected.
 - `tools/call`, `resources/read`, `resources/subscribe`, and `prompts/get` go through `guardMultiAgent()` before forwarding.
 - Unknown MCP methods fail closed.
 - Hard limits on calls, spend, and sub-agents are shared across sessions and sub-agents and persist in `CERBERUS_LIMIT_STORE` or `~/.cerberus/mcp-proxy-limits.json`. Agents cannot reset them or spoof identity.
 - If Cerberus cannot decide, the call is blocked.
 
+## Owner approval
+
+Create an owner key once:
+
+```bash
+cerberus-mcp-proxy owner-init
+```
+
+The proxy verifies approvals with `~/.cerberus/owner-ed25519.pub`. The private key stays in the owner approval command and is not loaded by the MCP proxy or passed to the agent through MCP.
+
+After the proxy sees a catalog, approve it from a terminal or a local browser page:
+
+```bash
+cerberus-mcp-proxy approve
+cerberus-mcp-proxy approve --browser
+```
+
+The approval screen shows fingerprint changes and suggested capabilities. The signed record stores those confirmed capabilities. Environment flags and unsigned files are ignored.
+
+## Deployment requirements
+
+Cerberus stays runtime-only. It does not add operating-system process protection.
+
+- Keep `CERBERUS_LIMIT_STORE`, its HMAC key, and the owner private key outside any directory the agent can write.
+- The proxy detects a missing, unsigned, or rolled-back limit file and fails closed. A process that can rewrite both the store and its key can still reset counters, so host permissions remain a deployment requirement.
+- Point the MCP client at this proxy. Direct upstream access is unprotected.
+
 ## Policy
 
 Optional `cerberus.mcp.yml` (or `--policy`, `CERBERUS_MCP_POLICY`). See `cerberus.mcp.yml.example`.
 
-Without a file, recognized tool names are confirmed from advisory inference so ordinary reads and authorized sends can proceed. Unclassified tools are held. Set `authorizedDestinations` before outbound work.
+Without a file, reads can proceed from advisory name inference. Writes and sends stay held until the signed owner approval confirms their capabilities.
 
 ## Switch to the published core package
 

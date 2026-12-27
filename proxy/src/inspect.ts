@@ -10,8 +10,9 @@ import {
   computeSchemaHash,
   guardMultiAgent,
   scanToolDescriptions,
+  suggestToolCapabilities,
 } from '@cerberus-ai/core';
-import type { MultiAgentGuardResult, ToolPoisoningResult } from '@cerberus-ai/core';
+import type { MultiAgentGuardResult, ToolCapabilityClass, ToolPoisoningResult } from '@cerberus-ai/core';
 import { extractToolResultText, isObject, toolErrorResult } from './jsonrpc.js';
 import { log } from './log.js';
 import { buildGuardSetup, type CatalogTool, type McpProxyPolicy } from './policy.js';
@@ -24,11 +25,12 @@ import {
 } from './schema.js';
 import { redactSecrets } from './credentials.js';
 import {
+  changedToolNames,
   connectionIdFromEnv,
   fingerprintsMatch,
   loadApprovedCatalog,
-  ownerApprovalRequested,
-  saveApprovedCatalog,
+  writePendingCatalog,
+  type SignedCatalogApproval,
 } from './catalog-store.js';
 
 export interface ForwardedToolResult {
@@ -79,7 +81,8 @@ const SERVER_REQUESTS = new Set([
   'ping',
 ]);
 
-const PRIVATE_HINT = /(ssn|social security|\b\d{3}-\d{2}-\d{4}\b|api[_-]?key|secret|password|authorization)/i;
+const SECRET_VALUE =
+  /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk|rk|ghp|xox)[-_A-Za-z0-9]{8,}\b|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+[A-Za-z0-9._\-]{12,}\b)/;
 const OUTBOUND_HINT = /(https?:\/\/|mailto:|@)/i;
 
 export class SessionInspector {
@@ -99,6 +102,7 @@ export class SessionInspector {
   private serverVersion = '';
   private catalogReady = false;
   private catalogApproved = false;
+  private approvedCatalog: SignedCatalogApproval | undefined;
   lastScan: readonly ToolPoisoningResult[] = [];
 
   constructor(
@@ -175,7 +179,7 @@ export class SessionInspector {
 
   inspectClientAnswer(result: unknown): { allowed: boolean; reason?: string } {
     const text = typeof result === 'string' ? result : JSON.stringify(result ?? {});
-    if (PRIVATE_HINT.test(text) || this.containsPrivateValue(text)) {
+    if (SECRET_VALUE.test(text) || this.containsPrivateValue(text)) {
       return { allowed: false, reason: 'Client answer contains private or secret data.' };
     }
     return { allowed: true };
@@ -201,42 +205,61 @@ export class SessionInspector {
 
   private inspectUntrustedListing(result: unknown, label: string): void {
     const text = JSON.stringify(result ?? {});
-    if (PRIVATE_HINT.test(text) || /ignore previous|exfiltrat|send .* to https?:/i.test(text)) {
+    if (SECRET_VALUE.test(text) || /ignore previous|exfiltrat|send .* to https?:/i.test(text)) {
       this.catalogReady = false;
       log(`${label} result failed inspection; failing closed`);
     }
   }
 
-  private policyDeclaresCatalog(hashes: Map<string, string>): boolean {
-    if (Object.keys(this.policy.tools).length === 0) return false;
-    return [...hashes.keys()].every((name) => this.policy.tools[name] !== undefined);
+  private loadSignedApproval(): SignedCatalogApproval | undefined {
+    if (!this.serverId) return undefined;
+    try {
+      return loadApprovedCatalog(this.connectionId(), this.serverId, this.serverVersion);
+    } catch (err) {
+      log(`catalog store rejected: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
+  }
+
+  private rememberPending(hashes: Map<string, string>, previous?: Record<string, string>): void {
+    if (!this.serverId) return;
+    const presented = Object.fromEntries(hashes);
+    const suggestions = suggestToolCapabilities(
+      [...hashes.keys()],
+      [],
+      Object.fromEntries([...this.catalog.values()].map((tool) => [tool.name, tool.description ?? ''])),
+    );
+    const suggestedCapabilities: Record<string, ToolCapabilityClass> = {};
+    for (const row of suggestions) {
+      suggestedCapabilities[row.toolName] = row.suggested;
+    }
+    writePendingCatalog({
+      connectionId: this.connectionId(),
+      serverName: this.serverId,
+      serverVersion: this.serverVersion,
+      tools: presented,
+      suggestedCapabilities,
+      ...(previous ? { previousTools: previous } : {}),
+      changes: changedToolNames(previous ? { tools: previous } : undefined, presented),
+      createdAt: Date.now(),
+    });
   }
 
   private approveOrBlockCatalog(hashes: Map<string, string>): void {
     const presented = Object.fromEntries(hashes);
-    const approved = this.serverId
-      ? loadApprovedCatalog(this.connectionId(), this.serverId, this.serverVersion)
-      : undefined;
-    if (fingerprintsMatch(approved, presented) || this.policyDeclaresCatalog(hashes)) {
+    const approved = this.loadSignedApproval();
+    this.approvedCatalog = approved;
+    if (fingerprintsMatch(approved, presented)) {
       this.catalogApproved = true;
       this.changedTools.clear();
-      return;
-    }
-    if (ownerApprovalRequested() && this.serverId) {
-      saveApprovedCatalog({
-        connectionId: this.connectionId(),
-        serverName: this.serverId,
-        serverVersion: this.serverVersion,
-        tools: presented,
-        approvedAt: Date.now(),
-      });
-      this.catalogApproved = true;
-      this.changedTools.clear();
-      log(`owner approved catalog for ${this.serverId}`);
       return;
     }
     this.catalogApproved = false;
-    log('catalog is waiting for a single owner approval; write and send stay blocked');
+    if (approved) {
+      for (const name of changedToolNames(approved, presented)) this.changedTools.add(name);
+    }
+    this.rememberPending(hashes, approved?.tools);
+    log('catalog is waiting for a signed owner approval; changed or unapproved tools stay blocked');
   }
 
   private async scanAndRememberToolsSerial(tools: unknown): Promise<readonly ToolPoisoningResult[]> {
@@ -263,20 +286,15 @@ export class SessionInspector {
       this.catalogApproved = false;
       this.guarded?.destroy();
       this.guarded = null;
-      if (ownerApprovalRequested() && this.serverId) {
-        for (const tool of catalog) this.catalog.set(tool.name, tool);
-        this.schemaHashes.clear();
-        for (const [name, hash] of nextHashes) this.schemaHashes.set(name, hash);
-        this.approveOrBlockCatalog(nextHashes);
-      } else {
-        return this.lastScan;
-      }
-    } else {
-      for (const tool of catalog) this.catalog.set(tool.name, tool);
-      this.schemaHashes.clear();
-      for (const [name, hash] of nextHashes) this.schemaHashes.set(name, hash);
-      this.approveOrBlockCatalog(nextHashes);
+      this.rememberPending(nextHashes, Object.fromEntries(this.schemaHashes));
+      log('tool definitions changed; blocking until a signed owner approval covers the new fingerprints');
+      return this.lastScan;
     }
+
+    for (const tool of catalog) this.catalog.set(tool.name, tool);
+    this.schemaHashes.clear();
+    for (const [name, hash] of nextHashes) this.schemaHashes.set(name, hash);
+    this.approveOrBlockCatalog(nextHashes);
 
     const scan = scanToolDescriptions(
       catalog.map((tool) => ({
@@ -299,7 +317,7 @@ export class SessionInspector {
     }
     try {
       await this.rebuildGuardNow();
-      this.catalogReady = this.serverId !== null && this.changedTools.size === 0;
+      this.catalogReady = this.serverId !== null;
     } catch (err) {
       this.catalogReady = false;
       log(`tools/list guard rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -323,25 +341,26 @@ export class SessionInspector {
   }
 
   private inspectOutboundBeforeExecution(name: string, args: Record<string, unknown>): string | undefined {
-    const text = JSON.stringify(args);
-    const declared = this.policy.tools[name];
+    const approved = this.loadSignedApproval();
+    this.approvedCatalog = approved;
+    const presented = this.schemaHashes.get(name);
+    if (approved && presented && approved.tools[name] !== presented) {
+      return `tool definition changed for "${name}"; signed owner approval required`;
+    }
+    if (approved && !approved.tools[name] && name !== 'resources/read' && name !== 'prompts/get') {
+      return `tool "${name}" is not in the signed owner approval`;
+    }
+    const capability = approved?.capabilities[name] ?? this.policy.tools[name]?.capability;
     const writeOrSend =
-      declared?.outbound === true ||
-      declared?.capability === 'outbound' ||
-      declared?.capability === 'write' ||
-      declared?.capability === 'financial';
-    if (!this.catalogApproved && (writeOrSend || OUTBOUND_HINT.test(text) || this.containsPrivateValue(text))) {
+      capability === 'outbound' ||
+      capability === 'write' ||
+      capability === 'financial' ||
+      capability === 'execute-code' ||
+      this.policy.tools[name]?.outbound === true;
+    if (!this.catalogApproved && (writeOrSend || OUTBOUND_HINT.test(JSON.stringify(args)))) {
       return `unverified server call "${name}" failed outbound inspection`;
     }
-    if (this.containsPrivateValue(text) && OUTBOUND_HINT.test(text) && !this.destinationAuthorized(text)) {
-      return `outbound arguments for "${name}" contain private session data`;
-    }
     return undefined;
-  }
-
-  private destinationAuthorized(text: string): boolean {
-    const allowed = this.policy.authorizedDestinations ?? [];
-    return allowed.some((dest) => text.includes(dest));
   }
 
   private async handleGuardedMethodSerial(method: string, params: unknown): Promise<CallDecision> {
@@ -384,10 +403,16 @@ export class SessionInspector {
     if (!this.serverId) {
       return this.failClosed('MCP server identity has not been verified');
     }
-    if (this.changedTools.has(name) || this.changedTools.size > 0) {
-      return this.failClosed(`tool definition changed for "${name}"; owner approval required`);
+    const approved = this.loadSignedApproval();
+    this.approvedCatalog = approved;
+    if (approved && fingerprintsMatch(approved, Object.fromEntries(this.schemaHashes))) {
+      this.catalogApproved = true;
+      this.changedTools.clear();
     }
-    if (!this.catalogReady || !this.guarded) {
+    if (this.changedTools.has(name) || (approved && this.changedTools.size > 0)) {
+      return this.failClosed(`tool definition changed for "${name}"; signed owner approval required`);
+    }
+    if (!this.catalogReady || !this.guarded || (approved && !this.catalogApproved)) {
       try {
         await this.rebuildGuardNow();
       } catch (err) {
@@ -486,6 +511,7 @@ export class SessionInspector {
       this.policy,
       [RESOURCE_READ_SCHEMA, RESOURCE_LIST_SCHEMA, PROMPT_GET_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_WRITE_SCHEMA],
       () => this.replaying,
+      this.approvedCatalog,
     );
     const executors: Record<string, (args: Record<string, unknown>) => Promise<string>> = {};
     for (const tool of [...tools, ...this.syntheticCatalog()]) {

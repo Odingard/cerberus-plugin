@@ -192,6 +192,11 @@ async function handleGet(
     res.end(JSON.stringify({ error: 'Unknown Mcp-Session-Id' }));
     return;
   }
+  if (!session && url.pathname !== '/sse') {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Mcp-Session-Id is required' }));
+    return;
+  }
   if (!session) {
     session = createSession(options);
     sessions.set(session.clientId, session);

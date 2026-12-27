@@ -10,6 +10,8 @@ import { redirectConsoleToStderr, log } from './log.js';
 import { loadPolicy } from './policy.js';
 import { runStdioProxy } from './stdio.js';
 import { runHttpProxy } from './http.js';
+import { runBrowserApproval, runInteractiveApproval } from './approve.js';
+import { ensureOwnerKeypair } from './owner-keys.js';
 
 redirectConsoleToStderr();
 
@@ -21,14 +23,23 @@ interface CliOptions {
   command?: string;
   args: string[];
   help: boolean;
+  commandName?: 'approve' | 'owner-init';
+  browser: boolean;
 }
 
 function parseArgs(argv: string[]): CliOptions {
-  const options: CliOptions = { host: '127.0.0.1', args: [], help: false };
+  const options: CliOptions = { host: '127.0.0.1', args: [], help: false, browser: false };
   const rest = [...argv];
+  if (rest[0] === 'approve' || rest[0] === 'owner-init') {
+    options.commandName = rest.shift() as 'approve' | 'owner-init';
+  }
   while (rest.length > 0) {
     const token = rest.shift();
     if (token === undefined) break;
+    if (token === '--browser') {
+      options.browser = true;
+      continue;
+    }
     if (token === '--') {
       options.command = rest.shift();
       options.args = rest;
@@ -65,6 +76,11 @@ function printHelp(): void {
 stdio:
   cerberus-mcp-proxy [--policy cerberus.mcp.yml] -- <command> [args...]
 
+owner approval:
+  cerberus-mcp-proxy owner-init
+  cerberus-mcp-proxy approve
+  cerberus-mcp-proxy approve --browser
+
 Upstream credentials stay in this process:
   CERBERUS_UPSTREAM_AUTHORIZATION, CERBERUS_UPSTREAM_API_KEY
 
@@ -91,6 +107,19 @@ async function main(): Promise<void> {
   if (options.help) {
     printHelp();
     process.exit(0);
+    return;
+  }
+
+  if (options.commandName === 'owner-init') {
+    const keys = ensureOwnerKeypair();
+    log(`owner public key: ${keys.publicKeyPath}`);
+    log('Keep the private key off the agent host path and out of MCP.');
+    process.exit(0);
+    return;
+  }
+  if (options.commandName === 'approve') {
+    const code = options.browser ? await runBrowserApproval() : await runInteractiveApproval();
+    process.exit(code);
     return;
   }
 

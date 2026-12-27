@@ -57,5 +57,8 @@ export function childEnvWithoutProxySecrets(env: NodeJS.ProcessEnv): NodeJS.Proc
   delete next.CERBERUS_UPSTREAM_AUTHORIZATION;
   delete next.CERBERUS_UPSTREAM_API_KEY;
   delete next.CERBERUS_APPROVE_CATALOG;
+  delete next.CERBERUS_OWNER_PRIVATE_KEY;
+  delete next.CERBERUS_OWNER_KEY_PATH;
+  delete next.CERBERUS_LIMIT_HMAC_KEY;
   return next;
 }

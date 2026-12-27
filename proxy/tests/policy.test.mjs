@@ -34,7 +34,7 @@ describe('policy', () => {
     assert.equal(byName.readDatabase, 'trusted');
     assert.equal(byName.fetchPage, 'untrusted');
     assert.equal(setup.config.policy.toolClasses.readDatabase, 'read-private');
-    assert.equal(setup.config.policy.toolClasses.sendEmail, 'outbound');
+    assert.equal(setup.config.policy.toolClasses.sendEmail, undefined);
     assert.equal(setup.config.policy.toolClasses.mysteryTool, undefined);
     assert.deepEqual(setup.outboundTools, ['sendEmail']);
     assert.equal(setup.config.policy.preset, 'protect');

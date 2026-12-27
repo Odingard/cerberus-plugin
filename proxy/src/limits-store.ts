@@ -18,6 +18,7 @@ import {
   existsSync,
   statSync,
 } from 'node:fs';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname } from 'node:path';
 import type {
   LimitConsumeRequest,
@@ -36,6 +37,7 @@ interface LimitEvent {
 
 interface StoreFile {
   scopes: Record<string, LimitCounters>;
+  mac?: string;
 }
 
 function pruneEvents(events: readonly LimitEvent[], now: number, windowMs: number): LimitEvent[] {
@@ -108,8 +110,37 @@ function emptyFile(): StoreFile {
   return { scopes: {} };
 }
 
+function hmacKeyPath(path: string): string {
+  return `${path}.hmac-key`;
+}
+
+function initializedPath(path: string): string {
+  return `${path}.initialized`;
+}
+
+function loadHmacKey(path: string, create: boolean): Buffer {
+  const keyPath = hmacKeyPath(path);
+  if (existsSync(keyPath)) return readFileSync(keyPath);
+  if (!create) {
+    throw new Error(`Cerberus limit store key for ${path} is missing; failing closed.`);
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  const key = randomBytes(32);
+  writeFileSync(keyPath, key, { mode: 0o600 });
+  return key;
+}
+
+function macFor(path: string, scopes: Record<string, LimitCounters>, createKey: boolean): string {
+  return createHmac('sha256', loadHmacKey(path, createKey)).update(JSON.stringify(scopes)).digest('hex');
+}
+
 function readStore(path: string): StoreFile {
-  if (!existsSync(path)) return emptyFile();
+  if (!existsSync(path)) {
+    if (existsSync(initializedPath(path)) || existsSync(hmacKeyPath(path))) {
+      throw new Error(`Cerberus limit store ${path} is missing after initialization; failing closed.`);
+    }
+    return emptyFile();
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
@@ -123,14 +154,26 @@ function readStore(path: string): StoreFile {
   if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) {
     throw new Error(`Cerberus limit store ${path} is missing scopes; failing closed.`);
   }
-  return { scopes };
+  const mac = (parsed as StoreFile).mac;
+  if (typeof mac !== 'string') {
+    throw new Error(`Cerberus limit store ${path} is unsigned; failing closed.`);
+  }
+  const expected = macFor(path, scopes, false);
+  const left = Buffer.from(mac, 'hex');
+  const right = Buffer.from(expected, 'hex');
+  if (left.length !== right.length || !timingSafeEqual(left, right)) {
+    throw new Error(`Cerberus limit store ${path} failed integrity check; failing closed.`);
+  }
+  return { scopes, mac };
 }
 
 function writeStore(path: string, data: StoreFile): void {
   mkdirSync(dirname(path), { recursive: true });
+  const mac = macFor(path, data.scopes, true);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify({ scopes: data.scopes, mac }), { mode: 0o600 });
   renameSync(tmp, path);
+  writeFileSync(initializedPath(path), '1\n', { mode: 0o600 });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -201,6 +244,7 @@ async function withFileLock<T>(path: string, work: () => T): Promise<T> {
 
 export function createFileLimitStore(path: string): RuntimeLimitStore {
   let tail: Promise<unknown> = Promise.resolve();
+  const seen = new Map<string, number>();
 
   return {
     consume(request: LimitConsumeRequest): Promise<LimitConsumeResult> {
@@ -208,10 +252,15 @@ export function createFileLimitStore(path: string): RuntimeLimitStore {
         withFileLock(path, () => {
           const data = readStore(path);
           const current = data.scopes[request.scopeKey] ?? { events: [] };
+          const previous = seen.get(request.scopeKey) ?? 0;
+          if ((current.events?.length ?? 0) < previous) {
+            throw new Error(`Cerberus limit store ${path} moved backwards; failing closed.`);
+          }
           const result = applyLimitConsume(current, request);
           if (result.allowed) {
             data.scopes[request.scopeKey] = result.counters;
             writeStore(path, data);
+            seen.set(request.scopeKey, result.counters.events.length);
           }
           return result;
         }),
