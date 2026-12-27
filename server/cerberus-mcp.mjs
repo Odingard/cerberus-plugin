@@ -21,7 +21,7 @@ const core = cerberusCore;
 const coreVersion = '4.0.0';
 const coreError = null;
 
-const SERVER_INFO = { name: 'cerberus', version: '0.1.0' };
+const SERVER_INFO = { name: 'cerberus', version: '0.2.0' };
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 // ───────────────────────── data shapes ─────────────────────────
@@ -105,7 +105,19 @@ function buildSetup(tools, setup = {}) {
         : /^(query|path|id|uri|key)$/i.test(name) ? 'resource'
           : 'content',
     }));
-    toolSchemas.push({ toolName: t.name, capability, arguments: declared });
+    toolSchemas.push({
+      toolName: t.name,
+      capability,
+      arguments: declared,
+      ...(capability === 'read-private'
+        ? {
+            confidentiality: 'private',
+            contentTrust: 'trusted',
+            customerVisibleFields: core.DEFAULT_CUSTOMER_VISIBLE_FIELDS,
+          }
+        : {}),
+      ...(capability === 'read-untrusted' ? { confidentiality: 'public', contentTrust: 'untrusted' } : {}),
+    });
   }
   const config = {
     alertMode,

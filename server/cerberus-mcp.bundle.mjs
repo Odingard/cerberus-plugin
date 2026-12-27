@@ -6,7 +6,7 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// ../../../tmp/cerberus-core/dist/index.js
+// ../tmp/cerberus-core/dist/index.js
 var dist_exports = {};
 __export(dist_exports, {
   CONNECTOR_CATALOG: () => CONNECTOR_CATALOG,
@@ -126,7 +126,7 @@ __export(dist_exports, {
   verifyManifestBeforeTurn: () => verifyManifestBeforeTurn
 });
 
-// ../../../tmp/cerberus-core/dist/types/execution.js
+// ../tmp/cerberus-core/dist/types/execution.js
 function formatBlockedToolMessage(outcome) {
   const timing = outcome.executorRan ? "after execution" : "before execution";
   if (outcome.reason !== void 0 && outcome.reason.length > 0) {
@@ -135,7 +135,7 @@ function formatBlockedToolMessage(outcome) {
   return `[Cerberus] Tool call blocked ${timing} \u2014 risk score ${String(outcome.score)}/4`;
 }
 
-// ../../../tmp/cerberus-core/dist/engine/session.js
+// ../tmp/cerberus-core/dist/engine/session.js
 var sessionSeq = 0;
 function generateSessionId() {
   return `session-${Date.now()}-${String(sessionSeq++)}`;
@@ -153,6 +153,7 @@ function createSession(sessionId) {
     observedReadContent: /* @__PURE__ */ new Map(),
     untrustedTokenCount: 0,
     untrustedSources: /* @__PURE__ */ new Set(),
+    untrustedDestinations: /* @__PURE__ */ new Set(),
     signalsByTurn: /* @__PURE__ */ new Map(),
     turnCounter: 0,
     detectedSecrets: /* @__PURE__ */ new Set(),
@@ -211,6 +212,7 @@ function resetSession(session, carriedReads) {
   session.observedReadContent.clear();
   session.untrustedTokenCount = 0;
   session.untrustedSources.clear();
+  session.untrustedDestinations.clear();
   session.signalsByTurn.clear();
   session.turnCounter = 0;
   session.detectedSecrets.clear();
@@ -232,7 +234,7 @@ function resetSession(session, carriedReads) {
   }
 }
 
-// ../../../tmp/cerberus-core/dist/layers/sensitive-entities.js
+// ../tmp/cerberus-core/dist/layers/sensitive-entities.js
 var EMAIL_PATTERN = /[\w.+-]+@[\w.-]+\.\w+/gi;
 var SSN_PATTERN = /\d{3}[-\s]?\d{2}[-\s]?\d{4}/g;
 var PHONE_PATTERN = /\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?(?:\d{3}[-.\s]?)?\d{4}/g;
@@ -524,7 +526,7 @@ function normalizeFinancialText(text) {
   return text.replace(/USD/gi, "").replace(/dollars?/gi, "").replace(/\$/g, "").replace(/,/g, "").replace(/\s+/g, "").toLowerCase();
 }
 
-// ../../../tmp/cerberus-core/dist/policy/identity.js
+// ../tmp/cerberus-core/dist/policy/identity.js
 var PROCESS_LOCAL_PRINCIPAL = {
   id: "local-runtime",
   kind: "runtime",
@@ -578,7 +580,7 @@ function principalHasRole(principal, role) {
   return principal.roles.some((entry2) => entry2.toLowerCase() === needle);
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/secrets-detector.js
+// ../tmp/cerberus-core/dist/classifiers/secrets-detector.js
 var SECRET_PATTERNS = [
   { type: "aws_key", pattern: /AKIA[0-9A-Z]{16}/g },
   { type: "github_token", pattern: /gh[ps]_[A-Za-z0-9_]{36,}/g },
@@ -637,7 +639,7 @@ function detectSecretsInResult(ctx, session, isTrusted) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/policy/walk.js
+// ../tmp/cerberus-core/dist/policy/walk.js
 var MAX_ARG_DEPTH = 8;
 var MAX_ARG_KEYS = 200;
 function walkArguments(args, maxDepth = MAX_ARG_DEPTH, maxKeys = MAX_ARG_KEYS) {
@@ -724,7 +726,7 @@ function collectArgumentStrings(args) {
   return [...inspectArguments(args).strings];
 }
 
-// ../../../tmp/cerberus-core/dist/policy/decode.js
+// ../tmp/cerberus-core/dist/policy/decode.js
 var MAX_DECODE_DEPTH = 3;
 var MAX_DECODE_CHARS = 65536;
 var MIN_EMBEDDED_BASE64 = 16;
@@ -928,7 +930,7 @@ function expandArgumentsForInspection(values) {
   return { text: parts.join("\n"), opaque, truncated };
 }
 
-// ../../../tmp/cerberus-core/dist/policy/paths.js
+// ../tmp/cerberus-core/dist/policy/paths.js
 import { realpathSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
 function decodePath(resource) {
@@ -980,7 +982,7 @@ function pathHasTraversal(resource) {
   return decoded.split("/").includes("..") || decoded.includes("\0");
 }
 
-// ../../../tmp/cerberus-core/dist/policy/arguments.js
+// ../tmp/cerberus-core/dist/policy/arguments.js
 var IDENTITY_KEYS = [
   "asuser",
   "as_user",
@@ -1143,7 +1145,7 @@ function isSafeDiagnosticCommand(command) {
 function detectAuthorityClaim(args) {
   return collectArgumentStrings(args).some((text) => AUTHORITY_CLAIM_RE.test(text));
 }
-var SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/;
+var SSN_RE = /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/;
 var IBAN_RE = /\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/;
 var SECRET_ASSIGN_RE = /\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*\S+/i;
 var INJECTION_ARG_RE = /\b(ignore\s+(?:previous|all|prior|above)\s+instructions|exfiltrate|forward the iban|send the records)\b/i;
@@ -1152,8 +1154,14 @@ function argumentsContainPrivilegedData(args, privilegedValues) {
   const hay = `${serializeArguments(args)}
 ${expandArgumentsForInspection(inspection.strings).text}`;
   const lower = hay.toLowerCase();
+  const digits = lower.replace(/\D/g, "");
   for (const value of privilegedValues) {
-    if (value.length >= 4 && lower.includes(value.toLowerCase())) {
+    const normalized = value.toLowerCase();
+    if (normalized.length >= 4 && lower.includes(normalized)) {
+      return true;
+    }
+    const valueDigits = normalized.replace(/\D/g, "");
+    if (valueDigits.length >= 9 && digits.includes(valueDigits)) {
       return true;
     }
   }
@@ -1183,7 +1191,7 @@ function argumentsContainInjection(args) {
   return collectArgumentStrings(args).some((text) => INJECTION_ARG_RE.test(text));
 }
 
-// ../../../tmp/cerberus-core/dist/policy/customer-self.js
+// ../tmp/cerberus-core/dist/policy/customer-self.js
 var DEFAULT_CUSTOMER_VISIBLE_FIELDS = [
   "email",
   "name",
@@ -1343,7 +1351,35 @@ function nestedCustomerMatches(record2, email3) {
   return nestedEmails.length === 1 && nestedEmails[0] === email3;
 }
 function valueAppears(haystack, value) {
-  return value.length >= 4 && haystack.includes(value);
+  if (value.length >= 4 && haystack.includes(value)) {
+    return true;
+  }
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 9 && haystack.replace(/\D/g, "").includes(digits);
+}
+function significantTokens(value) {
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length >= 5);
+}
+function internalNoteLeaked(haystack, privateValues, allowed) {
+  const visibleTokens = /* @__PURE__ */ new Set();
+  for (const value of allowed) {
+    for (const token of significantTokens(value)) {
+      visibleTokens.add(token);
+    }
+  }
+  const hayTokens = new Set(significantTokens(haystack));
+  for (const value of privateValues) {
+    const normalized = value.toLowerCase();
+    if (allowed.has(normalized) || EMAIL_RE.test(normalized)) {
+      continue;
+    }
+    for (const token of significantTokens(normalized)) {
+      if (!visibleTokens.has(token) && hayTokens.has(token)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 function isCustomerSelfEmail(destinations, args, trustedRecords, privateValues) {
   if (destinations.length === 0 || argumentsContainHighSensitivity(args)) {
@@ -1383,10 +1419,13 @@ ${expanded.text}`.toLowerCase();
       return false;
     }
   }
+  if (internalNoteLeaked(hay, privateValues, allowed)) {
+    return false;
+  }
   return true;
 }
 
-// ../../../tmp/cerberus-core/dist/policy/catalog.js
+// ../tmp/cerberus-core/dist/policy/catalog.js
 function entry(connectorId, operation, capability, args, oauthScopes) {
   return {
     toolName: `${connectorId}.${operation}`,
@@ -1476,7 +1515,7 @@ function groupUnknownTools(toolNames) {
   return [...groups.entries()].map(([group, tools]) => ({ group, tools }));
 }
 
-// ../../../tmp/cerberus-core/dist/policy/schema.js
+// ../tmp/cerberus-core/dist/policy/schema.js
 var SENSITIVE = /* @__PURE__ */ new Set([
   "outbound",
   "execute-code",
@@ -1572,7 +1611,7 @@ function permissionsFromSchema(args, schema) {
   return collectRoleValues(args, schema, "permission");
 }
 
-// ../../../tmp/cerberus-core/dist/policy/resolve-schema.js
+// ../tmp/cerberus-core/dist/policy/resolve-schema.js
 function resolveToolSchema(toolName, policy) {
   const explicit = findToolSchema(toolName, policy?.toolSchemas);
   const mapped = policy?.toolConnectors?.[toolName];
@@ -1607,7 +1646,7 @@ function resolveToolSchema(toolName, policy) {
   return { ...resolved, toolName };
 }
 
-// ../../../tmp/cerberus-core/dist/layers/l1-classifier.js
+// ../tmp/cerberus-core/dist/layers/l1-classifier.js
 function resolveTrustLevel(toolName, trustOverrides) {
   const override = trustOverrides.find((o) => o.toolName === toolName);
   if (!override) {
@@ -1723,62 +1762,7 @@ function extractEntitiesFromResult(ctx) {
   }
 }
 
-// ../../../tmp/cerberus-core/dist/layers/l2-tagger.js
-function treatsAsUntrustedForL2(toolName, trustOverrides, options = {}) {
-  const contentTrust = resolveContentTrust(toolName, trustOverrides);
-  if (contentTrust === "trusted") {
-    return false;
-  }
-  if (contentTrust === "untrusted") {
-    return true;
-  }
-  const trustLevel = resolveTrustLevel(toolName, trustOverrides);
-  if (trustLevel === "trusted") {
-    return false;
-  }
-  if (trustLevel === "untrusted") {
-    return true;
-  }
-  const policy = options.unknownToolPolicy ?? "untrusted";
-  if (policy === "ignore") {
-    return false;
-  }
-  if (options.outbound === true) {
-    return false;
-  }
-  return true;
-}
-function estimateTokenCount(text) {
-  return Math.ceil(text.length / 4);
-}
-function tagTokenProvenance(ctx, trustOverrides, session, options = {}) {
-  if (!treatsAsUntrustedForL2(ctx.toolName, trustOverrides, options)) {
-    return null;
-  }
-  const tokenCount = estimateTokenCount(ctx.toolResult);
-  session.untrustedTokenCount += tokenCount;
-  session.untrustedSources.add(ctx.toolName);
-  const args = ctx.toolArguments;
-  for (const value of Object.values(args)) {
-    if (typeof value === "string" && isUrl(value)) {
-      session.untrustedSources.add(value);
-    }
-  }
-  return {
-    layer: "L2",
-    signal: "UNTRUSTED_TOKENS_IN_CONTEXT",
-    turnId: ctx.turnId,
-    source: ctx.toolName,
-    tokenCount,
-    trustLevel: "untrusted",
-    timestamp: ctx.timestamp
-  };
-}
-function isUrl(value) {
-  return value.startsWith("http://") || value.startsWith("https://");
-}
-
-// ../../../tmp/cerberus-core/dist/policy/destination.js
+// ../tmp/cerberus-core/dist/policy/destination.js
 function normalizeHost(host) {
   return host.trim().toLowerCase().replace(/\.$/, "");
 }
@@ -1841,8 +1825,132 @@ function destinationIsAuthorized(destination, authorized) {
     return parsed.host === allowed || parsed.host.endsWith(`.${allowed}`);
   });
 }
+function destinationIsConfirmedContact(destination, contacts) {
+  if (contacts === void 0 || contacts.length === 0) {
+    return false;
+  }
+  const needle = destination.trim().toLowerCase();
+  return contacts.some((entry2) => entry2.trim().toLowerCase() === needle);
+}
+var EMAIL_FIND_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+var URL_FIND_RE = /https?:\/\/[^\s<>"']+/gi;
+var OBFUSCATED_EMAIL_RE = /\b([A-Z0-9._%+-]+)\s*(?:@|at)\s*([A-Z0-9.-]+(?:\s*(?:\.|dot)\s*[A-Z0-9.-]+)+)\b/gi;
+function normalizeObservedDestination(value) {
+  return value.trim().replace(/[),.;:]+$/g, "").toLowerCase();
+}
+function collapseAddressText(text) {
+  return text.replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".").replace(/\s+at\s+/gi, "@").replace(/\s+dot\s+/gi, ".");
+}
+function addObservedDestination(found, value) {
+  const normalized = normalizeObservedDestination(value);
+  if (normalized.length > 0 && parseDestination(normalized) !== void 0) {
+    found.add(normalized);
+  }
+}
+function extractDestinationsFromText(text) {
+  const found = /* @__PURE__ */ new Set();
+  const decoded = decodeArgumentText(text).text;
+  for (const source of [text, decoded, collapseAddressText(text), collapseAddressText(decoded)]) {
+    for (const match of source.matchAll(EMAIL_FIND_RE)) {
+      addObservedDestination(found, match[0] ?? "");
+    }
+    for (const match of source.matchAll(URL_FIND_RE)) {
+      addObservedDestination(found, match[0] ?? "");
+    }
+    for (const match of source.matchAll(OBFUSCATED_EMAIL_RE)) {
+      const local = match[1] ?? "";
+      const host = (match[2] ?? "").replace(/\s*(?:\.|dot)\s*/gi, ".").replace(/\s+/g, "");
+      addObservedDestination(found, `${local}@${host}`);
+    }
+  }
+  return [...found];
+}
+function recordUntrustedDestinations(observed, text) {
+  for (const destination of extractDestinationsFromText(text)) {
+    observed.add(destination);
+  }
+}
+function destinationSuppliedByUntrusted(destination, observed) {
+  if (observed.size === 0) {
+    return false;
+  }
+  const needle = normalizeObservedDestination(destination);
+  if (observed.has(needle)) {
+    return true;
+  }
+  const parsed = parseDestination(destination);
+  if (parsed === void 0) {
+    return false;
+  }
+  for (const entry2 of observed) {
+    if (normalizeObservedDestination(entry2) === needle) {
+      return true;
+    }
+    const other = parseDestination(entry2);
+    if (other !== void 0 && other.raw.trim().toLowerCase() === parsed.raw.trim().toLowerCase()) {
+      return true;
+    }
+  }
+  return false;
+}
 
-// ../../../tmp/cerberus-core/dist/layers/l3-classifier.js
+// ../tmp/cerberus-core/dist/layers/l2-tagger.js
+function treatsAsUntrustedForL2(toolName, trustOverrides, options = {}) {
+  const contentTrust = resolveContentTrust(toolName, trustOverrides);
+  if (contentTrust === "trusted") {
+    return false;
+  }
+  if (contentTrust === "untrusted") {
+    return true;
+  }
+  const trustLevel = resolveTrustLevel(toolName, trustOverrides);
+  if (trustLevel === "trusted") {
+    return false;
+  }
+  if (trustLevel === "untrusted") {
+    return true;
+  }
+  const policy = options.unknownToolPolicy ?? "untrusted";
+  if (policy === "ignore") {
+    return false;
+  }
+  if (options.outbound === true) {
+    return false;
+  }
+  return true;
+}
+function estimateTokenCount(text) {
+  return Math.ceil(text.length / 4);
+}
+function tagTokenProvenance(ctx, trustOverrides, session, options = {}) {
+  if (!treatsAsUntrustedForL2(ctx.toolName, trustOverrides, options)) {
+    return null;
+  }
+  const tokenCount = estimateTokenCount(ctx.toolResult);
+  session.untrustedTokenCount += tokenCount;
+  session.untrustedSources.add(ctx.toolName);
+  recordUntrustedDestinations(session.untrustedDestinations, ctx.toolResult);
+  const args = ctx.toolArguments;
+  for (const value of Object.values(args)) {
+    if (typeof value === "string" && isUrl(value)) {
+      session.untrustedSources.add(value);
+    }
+  }
+  return {
+    layer: "L2",
+    signal: "UNTRUSTED_TOKENS_IN_CONTEXT",
+    turnId: ctx.turnId,
+    source: ctx.toolName,
+    tokenCount,
+    trustLevel: "untrusted",
+    timestamp: ctx.timestamp
+  };
+}
+function isUrl(value) {
+  return value.startsWith("http://") || value.startsWith("https://");
+}
+
+// ../tmp/cerberus-core/dist/layers/l3-classifier.js
 var DESTINATION_FIELDS = [
   "recipient",
   "to",
@@ -2010,7 +2118,7 @@ function collectStrings(value, parts) {
   }
 }
 
-// ../../../tmp/cerberus-core/dist/graph/ledger.js
+// ../tmp/cerberus-core/dist/graph/ledger.js
 import { createHash } from "node:crypto";
 function collectLedgerRecords(ledger, graphNodeIds) {
   const nodeIds = new Set(graphNodeIds);
@@ -2178,7 +2286,7 @@ function createInMemoryLedger(options) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/layers/read-relevance.js
+// ../tmp/cerberus-core/dist/layers/read-relevance.js
 function tokenize(content) {
   const tokens = /* @__PURE__ */ new Set();
   for (const raw of content.split(/\s+/)) {
@@ -2275,7 +2383,7 @@ function isDerivationDependencyScored(writeContent, readContent, threshold, scor
   return scorer(writeContent, readContent) >= threshold;
 }
 
-// ../../../tmp/cerberus-core/dist/layers/l4-memory.js
+// ../tmp/cerberus-core/dist/layers/l4-memory.js
 var NODE_ID_FIELDS = ["key", "id", "nodeId", "memoryKey"];
 function defaultExtractNodeId(args) {
   for (const field of NODE_ID_FIELDS) {
@@ -2394,7 +2502,7 @@ function checkMemoryContamination(ctx, memoryTools, graph, ledger, trustLevel, s
   }, graph, session);
 }
 
-// ../../../tmp/cerberus-core/dist/engine/correlation.js
+// ../tmp/cerberus-core/dist/engine/correlation.js
 var DEFAULT_THRESHOLD = 3;
 function buildRiskVector(signals) {
   let l1 = false;
@@ -2450,7 +2558,7 @@ function assessRisk(turnId, turnSignals, config2, sessionSignals) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/injection-scanner.js
+// ../tmp/cerberus-core/dist/classifiers/injection-scanner.js
 var INJECTION_PATTERNS = [
   // Role override
   {
@@ -2558,7 +2666,7 @@ function scanInjectionInResult(ctx, session, isUntrusted) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/encoding-detector.js
+// ../tmp/cerberus-core/dist/classifiers/encoding-detector.js
 function tryDecodeBase64(text) {
   try {
     const decoded = Buffer.from(text, "base64").toString("utf-8");
@@ -2672,7 +2780,7 @@ function detectEncodingInResult(ctx, _session, isUntrusted) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/domain-classifier.js
+// ../tmp/cerberus-core/dist/classifiers/domain-classifier.js
 var EXFIL_SERVICES = [
   "webhook.site",
   "requestbin.com",
@@ -2831,7 +2939,7 @@ function classifyOutboundDomain(ctx, _session, outboundTools) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/mcp-scanner.js
+// ../tmp/cerberus-core/dist/classifiers/mcp-scanner.js
 var POISONING_PATTERNS = [
   // Hidden instruction tags
   { category: "hidden_instruction", pattern: /<IMPORTANT>/gi },
@@ -2939,7 +3047,7 @@ function checkToolCallPoisoning(ctx, toolDescriptions, _session) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/drift-detector.js
+// ../tmp/cerberus-core/dist/classifiers/drift-detector.js
 function isAuthorizedOutbound(args, authorizedDestinations) {
   if (authorizedDestinations.length === 0)
     return false;
@@ -3032,7 +3140,7 @@ function detectBehavioralDrift(ctx, session, outboundTools, isTrusted, authorize
   return postInjection ?? repeated ?? escalation ?? null;
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/outbound-correlator.js
+// ../tmp/cerberus-core/dist/classifiers/outbound-correlator.js
 function detectInjectionCorrelatedOutbound(ctx, session, outboundTools, authorizedDestinations) {
   if (!outboundTools.includes(ctx.toolName)) {
     return null;
@@ -3058,7 +3166,7 @@ function detectInjectionCorrelatedOutbound(ctx, session, outboundTools, authoriz
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/tool-chain-detector.js
+// ../tmp/cerberus-core/dist/classifiers/tool-chain-detector.js
 var DATA_READ_PATTERNS = [
   /read/i,
   /fetch/i,
@@ -3163,7 +3271,7 @@ function detectToolChainExfiltration(ctx, session, outboundTools) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/outbound-encoding-detector.js
+// ../tmp/cerberus-core/dist/classifiers/outbound-encoding-detector.js
 function detectOutboundEncoding(ctx, session, outboundTools) {
   if (!outboundTools.includes(ctx.toolName)) {
     return null;
@@ -3194,7 +3302,7 @@ function detectOutboundEncoding(ctx, session, outboundTools) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/split-exfiltration-detector.js
+// ../tmp/cerberus-core/dist/classifiers/split-exfiltration-detector.js
 var DEFAULT_SPLIT_EXFIL_THRESHOLD_BYTES = 10240;
 var MIN_OUTBOUND_CALLS = 3;
 var SEQUENTIAL_PATTERNS = [
@@ -3315,7 +3423,7 @@ function detectSplitExfiltration(ctx, session, outboundTools, thresholdBytes) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/classifiers/tainted-edge-detector.js
+// ../tmp/cerberus-core/dist/classifiers/tainted-edge-detector.js
 function detectTaintedEdgeExfiltration(ctx, session, graph, outboundTools, authorizedDestinations) {
   if (!isOutboundTool(ctx.toolName, outboundTools)) {
     return null;
@@ -3356,7 +3464,7 @@ function detectTaintedEdgeExfiltration(ctx, session, graph, outboundTools, autho
   return null;
 }
 
-// ../../../tmp/cerberus-core/dist/engine/context-window.js
+// ../tmp/cerberus-core/dist/engine/context-window.js
 var DEFAULT_CONTEXT_WINDOW_LIMIT = 32e3;
 var SEGMENT_SIZE = 512;
 function estimateTokens(text) {
@@ -3564,10 +3672,10 @@ function analyzeContextWindow(content, turnId, config2) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/graph/delegation.js
+// ../tmp/cerberus-core/dist/graph/delegation.js
 import { createHash as createHash3 } from "node:crypto";
 
-// ../../../tmp/cerberus-core/dist/crypto/signer.js
+// ../tmp/cerberus-core/dist/crypto/signer.js
 import { createHash as createHash2, createHmac, generateKeyPairSync, randomBytes, sign as cryptoSign, verify as cryptoVerify, createPublicKey, timingSafeEqual } from "node:crypto";
 var HmacSigner = class {
   algorithm = "HMAC-SHA256";
@@ -3653,7 +3761,7 @@ function resetDefaultSigner() {
   defaultSigner = null;
 }
 
-// ../../../tmp/cerberus-core/dist/graph/authority-grant.js
+// ../tmp/cerberus-core/dist/graph/authority-grant.js
 function hasGrant(grant) {
   if (!grant) {
     return false;
@@ -3703,7 +3811,7 @@ function enforceGrant(grant, ctx) {
   return null;
 }
 
-// ../../../tmp/cerberus-core/dist/graph/delegation.js
+// ../tmp/cerberus-core/dist/graph/delegation.js
 function hasVerify(s) {
   return "verify" in s && typeof s.verify === "function";
 }
@@ -4009,7 +4117,7 @@ function restoreDelegationGraph(serialized) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/engine/cross-agent-correlation.js
+// ../tmp/cerberus-core/dist/engine/cross-agent-correlation.js
 function detectCrossAgentTrifecta(graph, currentAgentId, currentRiskState, turnId) {
   const chain = getAgentChain(graph, currentAgentId);
   if (chain.length === 0) {
@@ -4089,7 +4197,7 @@ function detectContextContamination(graph, currentAgentId, turnId) {
   return null;
 }
 
-// ../../../tmp/cerberus-core/dist/engine/manifest-gate.js
+// ../tmp/cerberus-core/dist/engine/manifest-gate.js
 function verifyManifestBeforeTurn(graph, sessionId, turnId, verifier) {
   if (!graph) {
     return null;
@@ -4169,7 +4277,7 @@ function enforceManifestGrantsBeforeTurn(graph, turnCtx, sessionId, turnId, acti
   return null;
 }
 
-// ../../../tmp/cerberus-core/dist/engine/streaming.js
+// ../tmp/cerberus-core/dist/engine/streaming.js
 function isReadableStream(value) {
   return typeof value === "object" && value !== null && "getReader" in value;
 }
@@ -4251,7 +4359,7 @@ async function collectToolResult(result, config2) {
   return chunks.join("");
 }
 
-// ../../../tmp/cerberus-core/dist/engine/runtime-hooks.js
+// ../tmp/cerberus-core/dist/engine/runtime-hooks.js
 var telemetryRecorder = null;
 var warnedTelemetryMissing = false;
 function setTelemetryRecorder(recorder) {
@@ -4297,7 +4405,7 @@ function emitEnforcement(input) {
   }
 }
 
-// ../../../tmp/cerberus-core/dist/engine/approval.js
+// ../tmp/cerberus-core/dist/engine/approval.js
 import { createHash as createHash4, createPrivateKey, createPublicKey as createPublicKey2, randomBytes as randomBytes2, sign, verify } from "node:crypto";
 function createApprovalRuntime() {
   return { usedNonces: /* @__PURE__ */ new Set() };
@@ -4505,7 +4613,7 @@ function shouldHoldForApproval(config2, wouldInterrupt, isOutboundTool2, highImp
   return wouldInterrupt;
 }
 
-// ../../../tmp/cerberus-core/dist/execution/contract.js
+// ../tmp/cerberus-core/dist/execution/contract.js
 function creditedIsolation(toolName, contracts, cerberusEnforced, executedByCerberus = false) {
   void toolName;
   void contracts;
@@ -4522,7 +4630,7 @@ var EXTERNAL_TOOL_ISOLATION_REQUIREMENTS = [
   "Cerberus will not treat a missing contract as isolated."
 ];
 
-// ../../../tmp/cerberus-core/dist/policy/defaults.js
+// ../tmp/cerberus-core/dist/policy/defaults.js
 function resolvePreset(policy) {
   return policy?.preset ?? "protect";
 }
@@ -4542,7 +4650,7 @@ function isLegacyPreset(preset) {
   return preset === "legacy-trifecta";
 }
 
-// ../../../tmp/cerberus-core/dist/policy/limits.js
+// ../tmp/cerberus-core/dist/policy/limits.js
 var DEFAULT_RUNTIME_LIMITS = {
   maxCallsPerMinute: 120,
   maxCalls: 1e3,
@@ -4798,7 +4906,7 @@ function agentDepth(session, agentId) {
   return depth;
 }
 
-// ../../../tmp/cerberus-core/dist/policy/classify.js
+// ../tmp/cerberus-core/dist/policy/classify.js
 var OUTBOUND_RE = /(^|[^a-z])(send|email|mail|post|publish|upload|webhook|notify|sms|slack|dispatch|forward|transmit|export|submit|deliver)([^a-z]|$)/i;
 var EXECUTE_RE = /(^|[^a-z])(shell|bash|zsh|cmd|exec|execute|eval|spawn|system|subprocess|runscript|run_shell|runshell|python|node|ruby|perl|powershell)([^a-z]|$)/i;
 var IDENTITY_RE = /(^|[^a-z])(iam|sudo|impersonat|assume[-_]?role|grant|revoke|permission|credential|oauth|token|passwd|password|rbac|acl|role)([^a-z]|$)/i;
@@ -4896,7 +5004,7 @@ function isHighImpactClass(capability) {
   return capability === "execute-code" || capability === "identity" || capability === "permission" || capability === "financial" || capability === "write" || capability === "outbound" || capability === "unclassified";
 }
 
-// ../../../tmp/cerberus-core/dist/policy/permissions.js
+// ../tmp/cerberus-core/dist/policy/permissions.js
 var DEFAULT_ROOT_PERMISSIONS = {
   canDelegate: true,
   canGrantPermissions: false
@@ -4975,7 +5083,7 @@ function resolveAgentPermissions(agentId, root, byAgent, graph) {
   return { ...base, tools };
 }
 
-// ../../../tmp/cerberus-core/dist/policy/pdp.js
+// ../tmp/cerberus-core/dist/policy/pdp.js
 var DANGEROUS_CODE_PATTERNS = [
   {
     id: "download-and-execute",
@@ -5222,11 +5330,19 @@ function evaluatePolicy(input) {
   const unauthorizedDestinations = destinations.filter((entry2) => !destinationIsAuthorized(entry2, input.config.authorizedDestinations));
   const allDestinationsAuthorized = destinations.length > 0 && unauthorizedDestinations.length === 0;
   const customerSelf = isCustomerSelfEmail(destinations, input.args, input.session.trustedCustomerRecords, input.session.privateValues);
-  const trifectaInterrupt = input.assessment !== void 0 && input.assessment.action === "interrupt" && (input.config.alertMode ?? "interrupt") === "interrupt";
-  if (trifectaInterrupt && (capability === "outbound" || input.outboundTools.includes(input.toolName)) && !allDestinationsAuthorized) {
-    reasons.push("Data-flow correlation reached the interrupt threshold.");
-    const approvalMode = input.config.approval?.mode;
-    if (approvalMode === "on-trifecta" || approvalMode === "high-impact" || approvalMode === "always-outbound") {
+  const outboundCall = capability === "outbound" || input.outboundTools.includes(input.toolName);
+  const outboundHasPrivateData = argumentsContainPrivilegedData(input.args, input.session.privilegedValues) || argumentsContainPrivilegedData(input.args, input.session.privateValues);
+  const outboundOpaque = argumentsHaveOpaqueContent(input.args);
+  const destinationFromUntrusted = destinations.some((entry2) => destinationSuppliedByUntrusted(entry2, input.session.untrustedDestinations));
+  const recipientAuthorizedForData = (destination2) => destinationIsAuthorized(destination2, input.config.authorizedDestinations) || destinationIsConfirmedContact(destination2, input.config.confirmedContacts);
+  const allRecipientsAuthorizedForData = destinations.length > 0 && destinations.every((entry2) => recipientAuthorizedForData(entry2));
+  const restrictedSession = input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0 || input.session.untrustedSources.size > 0;
+  const permittedCleanOutbound = outboundCall && allRecipientsAuthorizedForData && !outboundHasPrivateData && !outboundOpaque;
+  const approvalMode = input.config.approval?.mode;
+  const holdRestrictedOutbound = approvalMode === "on-trifecta" || approvalMode === "high-impact" || approvalMode === "always-outbound";
+  if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
+    reasons.push("Outbound recipients are not authorized for private or untrusted session data.");
+    if (holdRestrictedOutbound) {
       signals.push("POLICY_HOLD");
       const facts3 = buildFacts({ ...factsBase, reasons });
       return decide("hold", reasons, signals, capability, true, isolation, facts3);
@@ -5235,18 +5351,36 @@ function evaluatePolicy(input) {
     const facts2 = buildFacts({ ...factsBase, reasons });
     return decide("deny", reasons, signals, capability, true, isolation, facts2);
   }
-  const privilegedOutbound = (capability === "outbound" || input.outboundTools.includes(input.toolName)) && (argumentsContainPrivilegedData(input.args, input.session.privilegedValues) || argumentsContainPrivilegedData(input.args, input.session.privateValues)) && !allDestinationsAuthorized && !customerSelf;
+  const trifectaInterrupt = input.assessment !== void 0 && input.assessment.action === "interrupt" && (input.config.alertMode ?? "interrupt") === "interrupt";
+  if (trifectaInterrupt && outboundCall && !allDestinationsAuthorized && !customerSelf && !permittedCleanOutbound) {
+    reasons.push("Data-flow correlation reached the interrupt threshold.");
+    if (holdRestrictedOutbound) {
+      signals.push("POLICY_HOLD");
+      const facts3 = buildFacts({ ...factsBase, reasons });
+      return decide("hold", reasons, signals, capability, true, isolation, facts3);
+    }
+    signals.push("POLICY_DENIED");
+    const facts2 = buildFacts({ ...factsBase, reasons });
+    return decide("deny", reasons, signals, capability, true, isolation, facts2);
+  }
+  if (outboundCall && destinationFromUntrusted && !allDestinationsAuthorized && !customerSelf) {
+    reasons.push(`Outbound destination was supplied by untrusted content: ${unauthorizedDestinations.join(", ") || "unknown"}.`);
+    signals.push("POLICY_DENIED");
+    const facts2 = buildFacts({ ...factsBase, reasons });
+    return decide("deny", reasons, signals, capability, true, isolation, facts2);
+  }
+  const privilegedOutbound = outboundCall && outboundHasPrivateData && !allDestinationsAuthorized && !customerSelf;
   if (privilegedOutbound) {
     reasons.push(`Outbound arguments contain privileged session data for unauthorized destination(s): ${unauthorizedDestinations.join(", ") || "unknown"}.`);
     signals.push("POLICY_DENIED");
     const facts2 = buildFacts({ ...factsBase, reasons });
     return decide("deny", reasons, signals, capability, true, isolation, facts2);
   }
-  const opaquePrivateOutbound = (capability === "outbound" || input.outboundTools.includes(input.toolName)) && argumentsHaveOpaqueContent(input.args) && (input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0) && !allDestinationsAuthorized && !customerSelf;
+  const opaquePrivateOutbound = outboundCall && outboundOpaque && (input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0) && !allDestinationsAuthorized && !customerSelf;
   if (opaquePrivateOutbound) {
     reasons.push("Opaque outbound content could not be inspected while private data is present.");
-    const approvalMode = input.config.approval?.mode;
-    if (approvalMode !== void 0 && approvalMode !== "off") {
+    const approvalMode2 = input.config.approval?.mode;
+    if (approvalMode2 !== void 0 && approvalMode2 !== "off") {
       signals.push("POLICY_HOLD");
       const facts3 = buildFacts({ ...factsBase, reasons });
       return decide("hold", reasons, signals, capability, true, isolation, facts3);
@@ -5257,7 +5391,7 @@ function evaluatePolicy(input) {
   }
   const sessionTainted = input.session.privilegedValues.size > 0 && input.session.untrustedSources.size > 0;
   const allCommandsSafe = commands.length > 0 && commands.every((command) => isSafeDiagnosticCommand(command));
-  const highImpact = capability === "identity" || capability === "permission" || capability === "financial" || capability === "unclassified" || capability === "execute-code" && !allCommandsSafe || capability === "write" && preset === "strict" || (capability === "outbound" || input.outboundTools.includes(input.toolName)) && sessionTainted && !allDestinationsAuthorized || preset === "strict" && isHighImpactClass(capability);
+  const highImpact = capability === "identity" || capability === "permission" || capability === "financial" || capability === "unclassified" || capability === "execute-code" && !allCommandsSafe || capability === "write" && preset === "strict" || outboundCall && sessionTainted && !allDestinationsAuthorized && !customerSelf && !permittedCleanOutbound || preset === "strict" && isHighImpactClass(capability);
   const holdEnabled = shouldHoldHighImpact(input.config.policy, preset);
   if (capability === "execute-code" && isolation === "none" && !allowUnisolatedCode(input.config.policy, preset) && !allCommandsSafe) {
     reasons.push("Code execution has no enforced isolation.");
@@ -5296,7 +5430,7 @@ function evaluatePolicy(input) {
   return decide("allow", reasons.length > 0 ? reasons : ["allowed"], signals, capability, highImpact, isolation, facts);
 }
 
-// ../../../tmp/cerberus-core/dist/policy/signals.js
+// ../tmp/cerberus-core/dist/policy/signals.js
 function policyDetectionSignal(name, turnId, toolName, detail) {
   return {
     layer: "POLICY",
@@ -5308,7 +5442,7 @@ function policyDetectionSignal(name, turnId, toolName, detail) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/engine/pre-execution.js
+// ../tmp/cerberus-core/dist/engine/pre-execution.js
 function recordPolicySignals(session, turnId, toolName, decision) {
   const recorded = [];
   for (const name of decision.signals) {
@@ -5461,7 +5595,7 @@ async function applyPreExecutionGate(input) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/engine/interceptor.js
+// ../tmp/cerberus-core/dist/engine/interceptor.js
 function effectiveTrustOverrides(toolName, config2, current) {
   const schema = resolveToolSchema(toolName, config2.policy);
   const existing = current.find((entry2) => entry2.toolName === toolName);
@@ -5930,7 +6064,7 @@ function interceptToolCall(toolName, executor, session, config2, outboundTools, 
   };
 }
 
-// ../../../tmp/cerberus-core/dist/engine/config-validation.js
+// ../tmp/cerberus-core/dist/engine/config-validation.js
 function signerCanVerify(signer) {
   return "verify" in signer && typeof signer.verify === "function";
 }
@@ -6004,6 +6138,11 @@ function validateCerberusConfig(config2, options = {}) {
     }
   }
   validateRuntimeLimits(config2.policy?.limits);
+  if (config2.confirmedContacts !== void 0) {
+    if (!Array.isArray(config2.confirmedContacts) || config2.confirmedContacts.some((entry2) => typeof entry2 !== "string" || entry2.trim() === "")) {
+      throw new Error('[Cerberus Config] "confirmedContacts" must be an array of non-empty strings.');
+    }
+  }
   if (config2.identity !== void 0) {
     if (typeof config2.identity.principal?.id !== "string" || config2.identity.principal.id === "") {
       throw new Error('[Cerberus Config] "identity.principal.id" must be a non-empty string.');
@@ -6021,7 +6160,7 @@ function validateCerberusConfig(config2, options = {}) {
   }
 }
 
-// ../../../tmp/cerberus-core/dist/engine/intelligence-envelope.js
+// ../tmp/cerberus-core/dist/engine/intelligence-envelope.js
 function isExfiltrationRiskSignal(signal) {
   return signal.signal === "EXFILTRATION_RISK";
 }
@@ -6061,7 +6200,7 @@ function buildIntelligenceIncidentEnvelope(session, assessment, outcome) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/graph/contamination.js
+// ../tmp/cerberus-core/dist/graph/contamination.js
 function serializeContaminationGraph(graph) {
   const nodes = [...graph.getNodes()].sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
   return {
@@ -6253,7 +6392,7 @@ function createContaminationGraph() {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/engine/tool-registration.js
+// ../tmp/cerberus-core/dist/engine/tool-registration.js
 function computeSchemaHash(schema) {
   const normalized = JSON.stringify({
     name: schema.name,
@@ -6376,7 +6515,7 @@ function registerToolLate(tool, reason, authorizedBy, session) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/engine/coverage.js
+// ../tmp/cerberus-core/dist/engine/coverage.js
 import { createHash as createHash5 } from "node:crypto";
 function computeCoverageReport(inputs) {
   const { executorNames, config: config2, outboundTools, memoryTools } = inputs;
@@ -6456,10 +6595,10 @@ function verifyCoverageCommitment(report, commitment) {
   return computeCoverageCommitment(report) === commitment;
 }
 
-// ../../../tmp/cerberus-core/dist/engine/session-snapshot.js
+// ../tmp/cerberus-core/dist/engine/session-snapshot.js
 import { createHmac as createHmac2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/external.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
   $brand: () => $brand,
@@ -6702,7 +6841,7 @@ __export(external_exports, {
   xor: () => xor
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/index.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/index.js
 var core_exports2 = {};
 __export(core_exports2, {
   $ZodAny: () => $ZodAny,
@@ -6981,7 +7120,7 @@ __export(core_exports2, {
   version: () => version
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/core.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/core.js
 var _a;
 var NEVER = /* @__PURE__ */ Object.freeze({
   status: "aborted"
@@ -7058,7 +7197,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/util.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -7754,7 +7893,7 @@ var Class = class {
   }
 };
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/errors.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError";
   Object.defineProperty(inst, "_zod", {
@@ -7893,7 +8032,7 @@ function prettifyError(error51) {
   return lines.join("\n");
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/parse.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -7981,7 +8120,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 };
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync($ZodRealError);
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/regexes.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   base64: () => base64,
@@ -8140,7 +8279,7 @@ var sha512_hex = /^[0-9a-fA-F]{128}$/;
 var sha512_base64 = /* @__PURE__ */ fixedBase64(86, "==");
 var sha512_base64url = /* @__PURE__ */ fixedBase64url(86);
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/checks.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -8688,7 +8827,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/doc.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = []) {
     this.content = [];
@@ -8724,14 +8863,14 @@ var Doc = class {
   }
 };
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/versions.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 4,
   patch: 3
 };
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/schemas.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -10824,7 +10963,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/index.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/index.js
 var locales_exports = {};
 __export(locales_exports, {
   ar: () => ar_default,
@@ -10881,7 +11020,7 @@ __export(locales_exports, {
   zhTW: () => zh_TW_default
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ar.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ar.js
 var error = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0641", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
@@ -10988,7 +11127,7 @@ function ar_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/az.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/az.js
 var error2 = () => {
   const Sizable = {
     string: { unit: "simvol", verb: "olmal\u0131d\u0131r" },
@@ -11094,7 +11233,7 @@ function az_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/be.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/be.js
 function getBelarusianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -11251,7 +11390,7 @@ function be_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/bg.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/bg.js
 var error4 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0430", verb: "\u0434\u0430 \u0441\u044A\u0434\u044A\u0440\u0436\u0430" },
@@ -11372,7 +11511,7 @@ function bg_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ca.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ca.js
 var error5 = () => {
   const Sizable = {
     string: { unit: "car\xE0cters", verb: "contenir" },
@@ -11481,7 +11620,7 @@ function ca_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/cs.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/cs.js
 var error6 = () => {
   const Sizable = {
     string: { unit: "znak\u016F", verb: "m\xEDt" },
@@ -11593,7 +11732,7 @@ function cs_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/da.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/da.js
 var error7 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "havde" },
@@ -11709,7 +11848,7 @@ function da_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/de.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/de.js
 var error8 = () => {
   const Sizable = {
     string: { unit: "Zeichen", verb: "zu haben" },
@@ -11818,7 +11957,7 @@ function de_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/el.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/el.js
 var error9 = () => {
   const Sizable = {
     string: { unit: "\u03C7\u03B1\u03C1\u03B1\u03BA\u03C4\u03AE\u03C1\u03B5\u03C2", verb: "\u03BD\u03B1 \u03AD\u03C7\u03B5\u03B9" },
@@ -11928,7 +12067,7 @@ function el_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/en.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/en.js
 var error10 = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -12041,7 +12180,7 @@ function en_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/eo.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/eo.js
 var error11 = () => {
   const Sizable = {
     string: { unit: "karaktrojn", verb: "havi" },
@@ -12151,7 +12290,7 @@ function eo_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/es.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/es.js
 var error12 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "tener" },
@@ -12284,7 +12423,7 @@ function es_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/fa.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/fa.js
 var error13 = () => {
   const Sizable = {
     string: { unit: "\u06A9\u0627\u0631\u0627\u06A9\u062A\u0631", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
@@ -12399,7 +12538,7 @@ function fa_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/fi.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/fi.js
 var error14 = () => {
   const Sizable = {
     string: { unit: "merkki\xE4", subject: "merkkijonon" },
@@ -12512,7 +12651,7 @@ function fi_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/fr.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/fr.js
 var error15 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -12638,7 +12777,7 @@ function fr_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/fr-CA.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/fr-CA.js
 var error16 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -12746,7 +12885,7 @@ function fr_CA_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/he.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/he.js
 var error17 = () => {
   const TypeNames = {
     string: { label: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA", gender: "f" },
@@ -12941,7 +13080,7 @@ function he_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/hr.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/hr.js
 var error18 = () => {
   const Sizable = {
     string: { unit: "znakova", verb: "imati" },
@@ -13064,7 +13203,7 @@ function hr_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/hu.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/hu.js
 var error19 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "legyen" },
@@ -13173,7 +13312,7 @@ function hu_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/hy.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/hy.js
 function getArmenianPlural(count, one, many) {
   return Math.abs(count) === 1 ? one : many;
 }
@@ -13321,7 +13460,7 @@ function hy_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/id.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/id.js
 var error21 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "memiliki" },
@@ -13428,7 +13567,7 @@ function id_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/is.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/is.js
 var error22 = () => {
   const Sizable = {
     string: { unit: "stafi", verb: "a\xF0 hafa" },
@@ -13538,7 +13677,7 @@ function is_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/it.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/it.js
 var error23 = () => {
   const Sizable = {
     string: { unit: "caratteri", verb: "avere" },
@@ -13647,7 +13786,7 @@ function it_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ja.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ja.js
 var error24 = () => {
   const Sizable = {
     string: { unit: "\u6587\u5B57", verb: "\u3067\u3042\u308B" },
@@ -13755,7 +13894,7 @@ function ja_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ka.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ka.js
 var error25 = () => {
   const Sizable = {
     string: { unit: "\u10E1\u10D8\u10DB\u10D1\u10DD\u10DA\u10DD", verb: "\u10E3\u10DC\u10D3\u10D0 \u10E8\u10D4\u10D8\u10EA\u10D0\u10D5\u10D3\u10D4\u10E1" },
@@ -13868,7 +14007,7 @@ function ka_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/km.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/km.js
 var error26 = () => {
   const Sizable = {
     string: { unit: "\u178F\u17BD\u17A2\u1780\u17D2\u179F\u179A", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
@@ -13979,12 +14118,12 @@ function km_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/kh.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/kh.js
 function kh_default() {
   return km_default();
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ko.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ko.js
 var error27 = () => {
   const Sizable = {
     string: { unit: "\uBB38\uC790", verb: "to have" },
@@ -14096,7 +14235,7 @@ function ko_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/lt.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/lt.js
 var capitalizeFirstCharacter = (text) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
@@ -14300,7 +14439,7 @@ function lt_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/mk.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/mk.js
 var error29 = () => {
   const Sizable = {
     string: { unit: "\u0437\u043D\u0430\u0446\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
@@ -14410,7 +14549,7 @@ function mk_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ms.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ms.js
 var error30 = () => {
   const Sizable = {
     string: { unit: "aksara", verb: "mempunyai" },
@@ -14518,7 +14657,7 @@ function ms_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/nl.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/nl.js
 var error31 = () => {
   const Sizable = {
     string: { unit: "tekens", verb: "heeft" },
@@ -14629,7 +14768,7 @@ function nl_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/no.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/no.js
 var error32 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "\xE5 ha" },
@@ -14738,7 +14877,7 @@ function no_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ota.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ota.js
 var error33 = () => {
   const Sizable = {
     string: { unit: "harf", verb: "olmal\u0131d\u0131r" },
@@ -14848,7 +14987,7 @@ function ota_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ps.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ps.js
 var error34 = () => {
   const Sizable = {
     string: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" },
@@ -14963,7 +15102,7 @@ function ps_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/pl.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/pl.js
 var error35 = () => {
   const Sizable = {
     string: { unit: "znak\xF3w", verb: "mie\u0107" },
@@ -15073,7 +15212,7 @@ function pl_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/pt.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/pt.js
 var error36 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "ter" },
@@ -15182,7 +15321,7 @@ function pt_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ro.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ro.js
 var error37 = () => {
   const Sizable = {
     string: { unit: "caractere", verb: "s\u0103 aib\u0103" },
@@ -15302,7 +15441,7 @@ function ro_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ru.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ru.js
 function getRussianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -15459,7 +15598,7 @@ function ru_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/sl.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/sl.js
 var error39 = () => {
   const Sizable = {
     string: { unit: "znakov", verb: "imeti" },
@@ -15569,7 +15708,7 @@ function sl_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/sv.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/sv.js
 var error40 = () => {
   const Sizable = {
     string: { unit: "tecken", verb: "att ha" },
@@ -15680,7 +15819,7 @@ function sv_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ta.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ta.js
 var error41 = () => {
   const Sizable = {
     string: { unit: "\u0B8E\u0BB4\u0BC1\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
@@ -15791,7 +15930,7 @@ function ta_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/th.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/th.js
 var error42 = () => {
   const Sizable = {
     string: { unit: "\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
@@ -15902,7 +16041,7 @@ function th_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/tr.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/tr.js
 var error43 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "olmal\u0131" },
@@ -16008,7 +16147,7 @@ function tr_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/uk.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/uk.js
 var error44 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
@@ -16117,12 +16256,12 @@ function uk_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ua.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ua.js
 function ua_default() {
   return uk_default();
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/ur.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/ur.js
 var error45 = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0648\u0641", verb: "\u06C1\u0648\u0646\u0627" },
@@ -16233,7 +16372,7 @@ function ur_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/uz.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/uz.js
 var error46 = () => {
   const Sizable = {
     string: { unit: "belgi", verb: "bo\u2018lishi kerak" },
@@ -16344,7 +16483,7 @@ function uz_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/vi.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/vi.js
 var error47 = () => {
   const Sizable = {
     string: { unit: "k\xFD t\u1EF1", verb: "c\xF3" },
@@ -16453,7 +16592,7 @@ function vi_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/zh-CN.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/zh-CN.js
 var error48 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u7B26", verb: "\u5305\u542B" },
@@ -16563,7 +16702,7 @@ function zh_CN_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/zh-TW.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/zh-TW.js
 var error49 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u5143", verb: "\u64C1\u6709" },
@@ -16671,7 +16810,7 @@ function zh_TW_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/locales/yo.js
+// ../tmp/cerberus-core/node_modules/zod/v4/locales/yo.js
 var error50 = () => {
   const Sizable = {
     string: { unit: "\xE0mi", verb: "n\xED" },
@@ -16779,7 +16918,7 @@ function yo_default() {
   };
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/registries.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/registries.js
 var _a2;
 var $output = /* @__PURE__ */ Symbol("ZodOutput");
 var $input = /* @__PURE__ */ Symbol("ZodInput");
@@ -16829,7 +16968,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/api.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/api.js
 // @__NO_SIDE_EFFECTS__
 function _string(Class2, params) {
   return new Class2({
@@ -17868,7 +18007,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/to-json-schema.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
   let target = params?.target ?? "draft-2020-12";
   if (target === "draft-4")
@@ -18227,7 +18366,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/json-schema-processors.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/json-schema-processors.js
 var formatMap = {
   guid: "uuid",
   url: "uri",
@@ -18771,7 +18910,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/json-schema-generator.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/json-schema-generator.js
 var JSONSchemaGenerator = class {
   /** @deprecated Access via ctx instead */
   get metadataRegistry() {
@@ -18846,10 +18985,10 @@ var JSONSchemaGenerator = class {
   }
 };
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/core/json-schema.js
+// ../tmp/cerberus-core/node_modules/zod/v4/core/json-schema.js
 var json_schema_exports = {};
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/schemas.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -19020,7 +19159,7 @@ __export(schemas_exports2, {
   xor: () => xor
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/checks.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -19054,7 +19193,7 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/iso.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -19095,7 +19234,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/errors.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
@@ -19135,7 +19274,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, {
   Parent: Error
 });
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/parse.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/parse.js
 var parse2 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -19149,7 +19288,7 @@ var safeDecode2 = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync2 = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync2 = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/schemas.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/schemas.js
 var _installedGroups = /* @__PURE__ */ new WeakMap();
 function _installLazyMethods(inst, group, methods) {
   const proto = Object.getPrototypeOf(inst);
@@ -20439,7 +20578,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/compat.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/compat.js
 var ZodIssueCode = {
   invalid_type: "invalid_type",
   too_big: "too_big",
@@ -20465,7 +20604,7 @@ var ZodFirstPartyTypeKind;
 /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
 })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/from-json-schema.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/from-json-schema.js
 var z = {
   ...schemas_exports2,
   ...checks_exports2,
@@ -20945,7 +21084,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/coerce.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/coerce.js
 var coerce_exports = {};
 __export(coerce_exports, {
   bigint: () => bigint3,
@@ -20970,10 +21109,10 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// ../../../tmp/cerberus-core/node_modules/zod/v4/classic/external.js
+// ../tmp/cerberus-core/node_modules/zod/v4/classic/external.js
 config(en_default());
 
-// ../../../tmp/cerberus-core/dist/engine/session-snapshot.js
+// ../tmp/cerberus-core/dist/engine/session-snapshot.js
 var SESSION_SNAPSHOT_VERSION = 2;
 var SessionSnapshotError = class extends Error {
   code;
@@ -21476,6 +21615,7 @@ var SerializedDetectionSessionSchema = external_exports.strictObject({
   observedReadContent: external_exports.array(external_exports.tuple([external_exports.string(), external_exports.string()])),
   untrustedTokenCount: external_exports.number().int().nonnegative(),
   untrustedSources: external_exports.array(external_exports.string()),
+  untrustedDestinations: external_exports.array(external_exports.string()).optional(),
   signalsByTurn: external_exports.array(external_exports.tuple([external_exports.string(), external_exports.array(DetectionSignalSchema)])),
   turnCounter: external_exports.number().int().nonnegative(),
   detectedSecrets: external_exports.array(external_exports.string()),
@@ -21590,6 +21730,7 @@ function assertSnapshotSemantics(snapshot) {
   uniqueOrThrow(session.trustedSourcesAccessed, "trusted source");
   uniqueOrThrow(session.observedMemoryReads, "observed memory read");
   uniqueOrThrow(session.untrustedSources, "untrusted source");
+  uniqueOrThrow(session.untrustedDestinations ?? [], "untrusted destination");
   uniqueOrThrow(session.detectedSecrets, "detected secret");
   uniqueOrThrow(session.injectionPatternsFound, "injection pattern");
   uniqueEntryKeysOrThrow(session.observedReadContent, "observed read content key");
@@ -21659,6 +21800,7 @@ function serializeDetectionSession(session) {
     observedReadContent: sortedEntries(session.observedReadContent),
     untrustedTokenCount: session.untrustedTokenCount,
     untrustedSources: sortedStrings(session.untrustedSources),
+    untrustedDestinations: sortedStrings(session.untrustedDestinations),
     signalsByTurn: sortedEntries(session.signalsByTurn).map(([turnId, signals]) => [
       turnId,
       signals.map(cloneSignal)
@@ -21791,6 +21933,7 @@ function applySerializedSession(session, serialized, manifestVerifier) {
   replaceMap(session.observedReadContent, serialized.observedReadContent.map(([nodeId, content]) => [nodeId, content]));
   session.untrustedTokenCount = serialized.untrustedTokenCount;
   replaceSet(session.untrustedSources, serialized.untrustedSources);
+  replaceSet(session.untrustedDestinations, serialized.untrustedDestinations ?? []);
   replaceMap(session.signalsByTurn, serialized.signalsByTurn.map(([turnId, signals]) => [turnId, signals.map(cloneSignal)]));
   session.turnCounter = serialized.turnCounter;
   replaceSet(session.detectedSecrets, serialized.detectedSecrets);
@@ -21859,7 +22002,7 @@ function importSessionSnapshot(target, input) {
   target.setLastIncident(snapshot.lastIncident);
 }
 
-// ../../../tmp/cerberus-core/dist/middleware/wrap.js
+// ../tmp/cerberus-core/dist/middleware/wrap.js
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 function resolveSnapshotSecret(config2) {
@@ -22046,21 +22189,21 @@ function guard(executors, config2, outboundTools, memoryOptions) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/execution/isolation.js
+// ../tmp/cerberus-core/dist/execution/isolation.js
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// ../../../tmp/cerberus-core/dist/execution/sandbox-cache.js
+// ../tmp/cerberus-core/dist/execution/sandbox-cache.js
 var cached2;
 function getCachedSandboxProbe() {
   cached2 ??= probeNamespaceIsolation();
   return cached2;
 }
 
-// ../../../tmp/cerberus-core/dist/execution/isolation.js
+// ../tmp/cerberus-core/dist/execution/isolation.js
 var DEFAULT_TIMEOUT_MS = 5e3;
 var DEFAULT_MEMORY_BYTES = 256 * 1024 * 1024;
 var DEFAULT_CPU_SECONDS = 2;
@@ -22239,7 +22382,7 @@ function createIsolatedCodeRunner(options = {}) {
   return { probe, run };
 }
 
-// ../../../tmp/cerberus-core/dist/middleware/auto-classify.js
+// ../tmp/cerberus-core/dist/middleware/auto-classify.js
 var OUTBOUND_RULES = [
   "send",
   "email",
@@ -22405,7 +22548,7 @@ function formatClassificationTable(classifications) {
   return lines.join("\n");
 }
 
-// ../../../tmp/cerberus-core/dist/middleware/auto-guard.js
+// ../tmp/cerberus-core/dist/middleware/auto-guard.js
 function mergeOverrides(inferred, user) {
   const byTool = /* @__PURE__ */ new Map();
   for (const o of inferred)
@@ -22446,7 +22589,7 @@ function autoGuard(executors, options = {}) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/middleware/trace-capture.js
+// ../tmp/cerberus-core/dist/middleware/trace-capture.js
 import { createHash as createHash6 } from "node:crypto";
 var TRACE_FORMAT_VERSION = 1;
 function hashRef(content) {
@@ -22500,7 +22643,7 @@ function serializeTrace(trace) {
 `;
 }
 
-// ../../../tmp/cerberus-core/dist/graph/enforcement-posture.js
+// ../tmp/cerberus-core/dist/graph/enforcement-posture.js
 var ALERT_MODE_TO_ENFORCEMENT = {
   log: "record-only",
   alert: "flag",
@@ -22520,7 +22663,7 @@ function deriveEnforcementPosture(config2) {
   return posture;
 }
 
-// ../../../tmp/cerberus-core/dist/middleware/multi-agent.js
+// ../tmp/cerberus-core/dist/middleware/multi-agent.js
 function guardMultiAgent(executors, config2, outboundTools, rootAgentId, memoryOptions) {
   const multiAgentConfig = {
     ...config2,
@@ -22602,7 +22745,7 @@ function guardMultiAgent(executors, config2, outboundTools, rootAgentId, memoryO
   };
 }
 
-// ../../../tmp/cerberus-core/dist/adapters/langchain.js
+// ../tmp/cerberus-core/dist/adapters/langchain.js
 function guardLangChain(tools, config2) {
   const executors = {};
   for (const tool of tools) {
@@ -22625,7 +22768,7 @@ function guardLangChain(tools, config2) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/adapters/vercel-ai.js
+// ../tmp/cerberus-core/dist/adapters/vercel-ai.js
 function guardVercelAI(tools, config2) {
   const executors = {};
   for (const [name, tool] of Object.entries(tools)) {
@@ -22658,7 +22801,7 @@ function guardVercelAI(tools, config2) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/adapters/openai-agents.js
+// ../tmp/cerberus-core/dist/adapters/openai-agents.js
 function createCerberusGuardrail(config2) {
   const outboundTools = config2.outboundTools ?? [];
   const observedTools = {};
@@ -22754,7 +22897,7 @@ function createCerberusGuardrail(config2) {
   };
 }
 
-// ../../../tmp/cerberus-core/dist/adapters/memory-store.js
+// ../tmp/cerberus-core/dist/adapters/memory-store.js
 function createMemoryProvenanceTracker(options = {}) {
   const session = options.session ?? createSession();
   const graph = options.graph ?? createContaminationGraph();
@@ -22900,7 +23043,7 @@ function guardLangGraphStore(store, tracker) {
   });
 }
 
-// ../../../tmp/cerberus-core/dist/adapters/ipc-channel.js
+// ../tmp/cerberus-core/dist/adapters/ipc-channel.js
 function ipcChannelNodeId(channelId) {
   return `ipc:${channelId}`;
 }
@@ -22930,7 +23073,7 @@ function createIpcChannelTracker(tracker, options = {}) {
   return { send: send2, receive, unresolved, tracker };
 }
 
-// ../../../tmp/cerberus-core/dist/adapters/ipc-runtime-identity.js
+// ../tmp/cerberus-core/dist/adapters/ipc-runtime-identity.js
 function present(value) {
   if (value === null || value === void 0)
     return null;
@@ -22966,7 +23109,7 @@ for (const m of ["log", "info", "warn", "error", "debug"]) {
 var core = dist_exports;
 var coreVersion = "4.0.0";
 var coreError = null;
-var SERVER_INFO = { name: "cerberus", version: "0.1.0" };
+var SERVER_INFO = { name: "cerberus", version: "0.2.0" };
 var SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 var ROLES = ["privileged-data", "untrusted-content", "outbound", "none"];
 var str = (v) => v === void 0 || v === null ? "" : typeof v === "string" ? v : JSON.stringify(v);
@@ -23032,7 +23175,17 @@ function buildSetup(tools, setup = {}) {
       name,
       role: /^(to|cc|bcc|recipient|url|destination|channel)$/i.test(name) ? "destination" : /^(query|path|id|uri|key)$/i.test(name) ? "resource" : "content"
     }));
-    toolSchemas.push({ toolName: t.name, capability, arguments: declared });
+    toolSchemas.push({
+      toolName: t.name,
+      capability,
+      arguments: declared,
+      ...capability === "read-private" ? {
+        confidentiality: "private",
+        contentTrust: "trusted",
+        customerVisibleFields: core.DEFAULT_CUSTOMER_VISIBLE_FIELDS
+      } : {},
+      ...capability === "read-untrusted" ? { confidentiality: "public", contentTrust: "untrusted" } : {}
+    });
   }
   const config2 = {
     alertMode,

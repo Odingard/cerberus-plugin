@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://cerberus.odingard.com",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/Odingard/cerberus-plugin/releases/download/v0.1.0/cerberus-mcp-0.1.0.mcpb",
-      "fileSha256": "0723551ccd360866034ebe83fb03a4a0b5cdb49d438d015b59043c74df74a29f",
+      "identifier": "https://github.com/Odingard/cerberus-plugin/releases/download/v0.2.0/cerberus-mcp-0.2.0.mcpb",
+      "fileSha256": "4a3f80a4f1b1bcf162039b31ac3462082590d56a76cc28aad3e1dfefc49c3d28",
       "transport": {
         "type": "stdio"
       }

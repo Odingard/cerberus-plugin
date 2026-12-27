@@ -42,10 +42,10 @@ jobs:
             echo "@cerberus-ai/core ${core_version} is published"
           else
             echo "source=commit" >> "$GITHUB_OUTPUT"
-            echo "@cerberus-ai/core ${core_version} is not published; packing against commit 04f60e00e25f2d3a6337f952f42c73b3896f14ee"
+            echo "@cerberus-ai/core ${core_version} is not published; packing against commit f36d15e72a84591c05b4f32bae85315e2c3a132d"
             git clone https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
             cd /tmp/cerberus-core
-            git checkout 04f60e00e25f2d3a6337f952f42c73b3896f14ee
+            git checkout f36d15e72a84591c05b4f32bae85315e2c3a132d
             npm ci
             npm run build
           fi
@@ -96,7 +96,7 @@ jobs:
           published=$(npm view "@cerberus-ai/core@${core_version}" version || true)
           if [ "$published" != "$core_version" ]; then
             echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
-            echo "Until then, keep testing against cerberus-core commit 04f60e00e25f2d3a6337f952f42c73b3896f14ee."
+            echo "Until then, keep testing against cerberus-core commit f36d15e72a84591c05b4f32bae85315e2c3a132d."
             exit 1
           fi
           printf '%s\n' "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"

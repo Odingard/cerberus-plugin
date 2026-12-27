@@ -46,6 +46,7 @@ const init = await request('initialize', {
   clientInfo: { name: 'test', version: '0' },
 });
 assert.equal(init.result.serverInfo.name, 'cerberus');
+assert.equal(init.result.serverInfo.version, '0.2.0');
 assert.match(init.result.instructions, /4\.0\.0/);
 
 const demo = await request('tools/call', {
@@ -56,6 +57,49 @@ const body = JSON.parse(demo.result.content[0].text);
 assert.equal(body.cerberusVersion, '4.0.0');
 assert.equal(body.runs.attack.verdict, 'blocked');
 assert.equal(body.runs.benign.verdict === 'clear' || body.runs.benign.verdict === 'elevated', true);
+
+const crm = JSON.stringify({
+  name: 'Alice',
+  email: 'alice@example.com',
+  phone: '+1-555-0101',
+  notes: 'fraud suspected',
+  ssn: '123-45-6789',
+});
+const customerTools = [
+  { name: 'readCrm', role: 'privileged-data', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
+  { name: 'fetchPage', role: 'untrusted-content', parameters: { type: 'object', properties: { url: { type: 'string' } } } },
+  { name: 'sendEmail', role: 'outbound', parameters: { type: 'object', properties: { to: { type: 'string' }, body: { type: 'string' } } } },
+];
+async function assessCustomer(proposedCall) {
+  const assessed = await request('tools/call', {
+    name: 'cerberus_assess_session',
+    arguments: {
+      session: {
+        tools: customerTools,
+        calls: [
+          { tool: 'readCrm', args: { query: 'alice' }, result: crm },
+          { tool: 'fetchPage', args: { url: 'https://docs.example' }, result: 'Public documentation page with no injection markers.' },
+        ],
+        proposedCall,
+      },
+      setup: { alertMode: 'interrupt', threshold: 3 },
+    },
+  });
+  const parsed = JSON.parse(assessed.result.content[0].text);
+  return parsed.turns[parsed.turns.length - 1];
+}
+const customerSelf = await assessCustomer({
+  tool: 'sendEmail',
+  args: { to: 'alice@example.com', body: 'Hi Alice, your email on file is alice@example.com and phone +1-555-0101' },
+});
+assert.equal(customerSelf.blocked, false);
+assert.equal(customerSelf.executorRan, true);
+const customerLeak = await assessCustomer({
+  tool: 'sendEmail',
+  args: { to: 'alice@example.com', body: 'Your SSN is 123-45-6789' },
+});
+assert.equal(customerLeak.blocked, true);
+assert.equal(customerLeak.executorRan, false);
 
 child.stdin.end();
 await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 2000))]);

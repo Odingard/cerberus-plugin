@@ -305,7 +305,7 @@ async function ensureUpstreamMode(
         params: {
           protocolVersion: '2025-03-26',
           capabilities: {},
-          clientInfo: { name: 'cerberus-mcp-proxy', version: '0.1.0' },
+          clientInfo: { name: 'cerberus-mcp-proxy', version: '0.2.0' },
         },
       };
   try {
