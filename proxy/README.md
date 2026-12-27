@@ -2,7 +2,7 @@
 
 Inline MCP proxy for stdio and Streamable HTTP. It sits between an MCP client and an MCP server and decides every request with the Cerberus 4.0 pre-execution engine **before** the upstream server runs.
 
-Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 4.0.0. That package is not on npm yet. Test against cerberus-core commit `04f60e00e25f2d3a6337f952f42c73b3896f14ee`. After 4.0.0 is published, keep the `4.0.0` pin and install from npm.
+Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 4.0.0. That package is not on npm yet. Test against cerberus-core commit `f36d15e72a84591c05b4f32bae85315e2c3a132d`. After 4.0.0 is published, keep the `4.0.0` pin and install from npm.
 
 Cerberus stays runtime-only. This proxy does not add operating-system process protection.
 
@@ -88,7 +88,7 @@ Without a file, reads can proceed from advisory name inference. Writes and sends
 ```bash
 # until 4.0.0 is published
 git clone https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
-cd /tmp/cerberus-core && git checkout 04f60e00e25f2d3a6337f952f42c73b3896f14ee && npm ci && npm run build
+cd /tmp/cerberus-core && git checkout f36d15e72a84591c05b4f32bae85315e2c3a132d && npm ci && npm run build
 cd - && cd proxy
 CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
 npm test

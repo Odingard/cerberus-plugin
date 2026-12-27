@@ -32,11 +32,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build cerberus-core 04f60e00 for proxy verification
+      - name: Build cerberus-core f36d15e for proxy verification
         run: |
           git clone https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
           cd /tmp/cerberus-core
-          git checkout 04f60e00e25f2d3a6337f952f42c73b3896f14ee
+          git checkout f36d15e72a84591c05b4f32bae85315e2c3a132d
           npm ci
           npm run build
       - name: Install, build, and test the MCP proxy

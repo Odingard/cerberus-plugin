@@ -5,9 +5,20 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const PACK_MTIME = new Date('2020-01-01T00:00:00Z');
+
+function stampTree(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) stampTree(path);
+    utimesSync(path, PACK_MTIME, PACK_MTIME);
+  }
+  utimesSync(dir, PACK_MTIME, PACK_MTIME);
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const plugin = JSON.parse(readFileSync(join(root, 'plugin.json'), 'utf8'));
@@ -44,7 +55,11 @@ writeFileSync(
 );
 
 rmSync(outPath, { force: true });
-execFileSync('zip', ['-r', '-q', outPath, '.'], { cwd: staging });
+stampTree(staging);
+execFileSync('zip', ['-X', '-r', '-q', outPath, '.'], {
+  cwd: staging,
+  env: { ...process.env, TZ: 'UTC' },
+});
 const sha = createHash('sha256').update(readFileSync(outPath)).digest('hex');
 rmSync(staging, { recursive: true, force: true });
 process.stdout.write(JSON.stringify({ file: outName, sha256: sha, version }) + '\n');

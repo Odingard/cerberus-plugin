@@ -2,7 +2,7 @@
 
 Cerberus brings runtime security to AI agent tool execution. This plugin puts Cerberus inside your coding agent, so you can check tool calls for the Lethal Trifecta, scan MCP tool descriptions, and generate a starter Cerberus config without leaving the chat.
 
-Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 4.0.0 (MIT) from [github.com/Odingard/cerberus-core](https://github.com/Odingard/cerberus-core) commit `04f60e00e25f2d3a6337f952f42c73b3896f14ee`. 4.0.0 is not on npm yet. After it is published, keep the `4.0.0` pin and install from npm. Python users: [`cerberus-ai`](https://pypi.org/project/cerberus-ai/).
+Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 4.0.0 (MIT) from [github.com/Odingard/cerberus-core](https://github.com/Odingard/cerberus-core) commit `f36d15e72a84591c05b4f32bae85315e2c3a132d`. 4.0.0 is not on npm yet. After it is published, keep the `4.0.0` pin and install from npm. Python users: [`cerberus-ai`](https://pypi.org/project/cerberus-ai/).
 
 ## What it includes
 
@@ -57,7 +57,7 @@ Wrap any MCP server so Cerberus inspects tool calls before they run:
 npx @cerberus-ai/mcp-proxy -- node path/to/server.js
 ```
 
-The proxy package is `@cerberus-ai/mcp-proxy`. It depends on `@cerberus-ai/core` 4.0.0. Until that version is published, CI and local tests install core from commit `04f60e00e25f2d3a6337f952f42c73b3896f14ee`. After `@cerberus-ai/core@4.0.0` is on npm, leave the pin unchanged and install from npm. Publishing a GitHub Release tagged `mcp-proxy-v<proxy version>` publishes the proxy to npm only when `NPM_TOKEN` is set and core 4.0.0 is published. Other tags do not publish the proxy. Manual `workflow_dispatch` publish is unchanged. The proxy routes every MCP request through Cerberus, verifies server identity and tool definitions, rejects unknown tools and undeclared arguments, keeps upstream credentials in the proxy, and enforces shared persistent limits. Direct connections to an upstream MCP server are unprotected.
+The proxy package is `@cerberus-ai/mcp-proxy`. It depends on `@cerberus-ai/core` 4.0.0. Until that version is published, CI and local tests install core from commit `f36d15e72a84591c05b4f32bae85315e2c3a132d`. After `@cerberus-ai/core@4.0.0` is on npm, leave the pin unchanged and install from npm. Publishing a GitHub Release tagged `mcp-proxy-v<proxy version>` publishes the proxy to npm only when `NPM_TOKEN` is set and core 4.0.0 is published. Other tags do not publish the proxy. Manual `workflow_dispatch` publish is unchanged. The proxy routes every MCP request through Cerberus, verifies server identity and tool definitions, rejects unknown tools and undeclared arguments, keeps upstream credentials in the proxy, and enforces shared persistent limits. Direct connections to an upstream MCP server are unprotected.
 
 ## Try it
 
