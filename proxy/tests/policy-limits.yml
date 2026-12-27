@@ -1,0 +1,28 @@
+alertMode: interrupt
+threshold: 3
+holdHighImpact: false
+authorizedDestinations:
+  - example.com
+limits:
+  maxCallsPerMinute: 3
+  maxCalls: 3
+  maxSpend: 10
+  maxFinancialTransactions: 1
+  maxSubAgents: 1
+  maxDelegationDepth: 1
+tools:
+  readDatabase:
+    capability: read-private
+  fetchPage:
+    capability: read-untrusted
+  sendEmail:
+    capability: outbound
+  spawnAgent:
+    capability: identity
+  payInvoice:
+    capability: financial
+    arguments:
+      - name: amount
+        role: amount
+      - name: currency
+        role: content

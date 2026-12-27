@@ -1,6 +1,6 @@
 # Cerberus MCP Plugin
 
-> Cerberus is open-core runtime security for AI agent tool execution, built by Odingard Security LLC. This plugin runs Cerberus as a local stdio MCP server inside coding agents and MCP clients. It checks agent sessions for the Lethal Trifecta (private data access, untrusted content and outbound communication) and blocks the outbound call when a session combines all three. Built on @cerberus-ai/core 3.1.2. MIT licensed. Requires Node 20.11 or newer. All checks run locally.
+> Cerberus is open-core runtime security for AI agent tool execution, built by Odingard Security LLC. This plugin runs Cerberus as a local stdio MCP server inside coding agents and MCP clients. It checks agent sessions for the Lethal Trifecta (private data access, untrusted content and outbound communication) and blocks the outbound call when a session combines all three. Built on @cerberus-ai/core 4.0.0. MIT licensed. Requires Node 20.11 or newer. All checks run locally.
 
 ## Install
 
@@ -23,7 +23,7 @@ No npm install is needed: Cerberus is bundled into `server/cerberus-mcp.bundle.m
 
 To guard your own application, add the library: `npm install @cerberus-ai/core` or `pip install cerberus-ai`.
 
-To wrap an existing MCP server, run `npx @cerberus-ai/mcp-proxy -- <original command>`. The proxy scans `tools/list` and blocks trifecta `tools/call` before forwarding. It requires `@cerberus-ai/core` 3.2.0.
+To wrap an existing MCP server, run `npx @cerberus-ai/mcp-proxy -- <original command>`. The proxy verifies server identity, scans `tools/list`, and decides every MCP request with Cerberus 4.0 before forwarding. It requires `@cerberus-ai/core` 4.0.0.
 
 ## Tools
 

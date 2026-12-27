@@ -21,6 +21,7 @@ import {
 import { SessionInspector, extractToolsFromListResult } from './inspect.js';
 import { log } from './log.js';
 import type { McpProxyPolicy } from './policy.js';
+import { upstreamAuthHeaders } from './credentials.js';
 
 export interface HttpProxyOptions {
   listenHost: string;
@@ -248,20 +249,33 @@ function createSession(options: HttpProxyOptions): SessionState {
     sseWaiters: new Map(),
     inspector: null as unknown as SessionInspector,
   };
-  session.inspector = new SessionInspector(options.policy, async (name, args, forwardParams) => {
-    const response = await postUpstream(session, options.upstream, {
-      jsonrpc: '2.0',
-      id: randomUUID(),
-      method: 'tools/call',
-      params: forwardParams ?? { name, arguments: args },
-    });
-    const message = Array.isArray(response.body) ? response.body[0] : response.body;
-    if (isJsonRpcMessage(message) && message.error) {
-      return { raw: message, text: JSON.stringify(message.error) };
-    }
-    const result = isJsonRpcMessage(message) ? message.result : message;
-    return { raw: result, text: extractToolResultText(result) };
-  });
+  session.inspector = new SessionInspector(
+    options.policy,
+    async (name, args, forwardParams) => {
+      const response = await postUpstream(session, options.upstream, {
+        jsonrpc: '2.0',
+        id: randomUUID(),
+        method: 'tools/call',
+        params: forwardParams ?? { name, arguments: args },
+      });
+      const message = Array.isArray(response.body) ? response.body[0] : response.body;
+      if (isJsonRpcMessage(message) && message.error) {
+        return { raw: message, text: JSON.stringify(message.error) };
+      }
+      const result = isJsonRpcMessage(message) ? message.result : message;
+      return { raw: result, text: extractToolResultText(result) };
+    },
+    async (method, params) => {
+      const response = await postUpstream(session, options.upstream, {
+        jsonrpc: '2.0',
+        id: randomUUID(),
+        method,
+        params,
+      });
+      const message = Array.isArray(response.body) ? response.body[0] : response.body;
+      return isJsonRpcMessage(message) ? message.result : message;
+    },
+  );
   return session;
 }
 
@@ -288,6 +302,7 @@ async function ensureUpstreamMode(
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
+        ...upstreamAuthHeaders(),
       },
       body: JSON.stringify(probePayload),
     });
@@ -338,8 +353,14 @@ async function dispatchOne(
   options: HttpProxyOptions,
 ): Promise<unknown | undefined> {
   if (!isJsonRpcMessage(raw)) {
-    const forwarded = await postUpstream(session, options.upstream, raw);
-    return forwarded.body;
+    log('rejected non-JSON-RPC HTTP frame');
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+  }
+
+  const auth = session.inspector.authorizeMethod(raw.method);
+  if (raw.method && !auth.allowed) {
+    if (!hasRequestId(raw)) return undefined;
+    return jsonRpcError(raw.id, -32601, auth.reason ?? 'method blocked by Cerberus');
   }
 
   if (raw.method === 'tools/call') {
@@ -356,6 +377,20 @@ async function dispatchOne(
       parsed.arguments,
       parsed.forwardParams,
     );
+    return jsonRpcResult(raw.id, decision.result);
+  }
+
+  if (
+    raw.method === 'resources/read' ||
+    raw.method === 'resources/subscribe' ||
+    raw.method === 'prompts/get' ||
+    raw.method === 'completion/complete'
+  ) {
+    if (!hasRequestId(raw)) {
+      log(`rejected uninspected ${raw.method} with missing or null id`);
+      return undefined;
+    }
+    const decision = await session.inspector.handleGuardedMethod(raw.method, raw.params);
     return jsonRpcResult(raw.id, decision.result);
   }
 
@@ -379,8 +414,17 @@ async function dispatchOne(
       await session.inspector.scanAndRememberTools(extractToolsFromListResult(message.result));
     }
   }
-  if (raw.method === 'initialize' && forwarded.sessionId) {
-    session.upstreamId = forwarded.sessionId;
+  if (raw.method === 'initialize') {
+    if (forwarded.sessionId) session.upstreamId = forwarded.sessionId;
+    const body = forwarded.body;
+    const message = Array.isArray(body)
+      ? body.find((item) => isJsonRpcMessage(item) && item.id === raw.id) ?? body[0]
+      : body;
+    const result = isJsonRpcMessage(message) ? message.result : undefined;
+    const verified = session.inspector.observeInitialize(result);
+    if (!verified.ok) {
+      return jsonRpcError(raw.id, -32001, verified.reason);
+    }
   }
   return forwarded.body;
 }
@@ -408,7 +452,7 @@ async function postUpstream(
         : null;
     const response = await fetch(postUrl, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...upstreamAuthHeaders() },
       body: JSON.stringify(body),
     });
     if (response.status === 202) {
@@ -425,6 +469,7 @@ async function postUpstream(
     headers: {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
+      ...upstreamAuthHeaders(),
       ...(session.upstreamId ? { 'mcp-session-id': session.upstreamId } : {}),
     },
     body: JSON.stringify(body),

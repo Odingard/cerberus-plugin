@@ -82,10 +82,12 @@ export function startStdioProxy({ serverArgs = [], policy, callLog, extraEnv = {
   const args = [CLI];
   if (policy) args.push('--policy', policy);
   args.push('--', process.execPath, STDIO_SERVER, ...serverArgs);
+  const limitStore = extraEnv.CERBERUS_LIMIT_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-limits-')), 'limits.json');
   const child = spawn(process.execPath, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      CERBERUS_LIMIT_STORE: limitStore,
       ...(callLog ? { CERBERUS_FIXTURE_CALL_LOG: callLog } : {}),
       ...extraEnv,
     },
@@ -136,12 +138,13 @@ export async function startHttpFixture({ sse = false, poisoned = false, callLog 
   return { child, port };
 }
 
-export async function startHttpProxy({ upstream, policy, listen }) {
+export async function startHttpProxy({ upstream, policy, listen, extraEnv = {} }) {
   const args = [CLI, '--listen', String(listen), '--upstream', upstream];
   if (policy) args.push('--policy', policy);
+  const limitStore = extraEnv.CERBERUS_LIMIT_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-limits-')), 'limits.json');
   const child = spawn(process.execPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env,
+    env: { ...process.env, CERBERUS_LIMIT_STORE: limitStore, ...extraEnv },
   });
   let stderr = '';
   child.stderr.setEncoding('utf8');

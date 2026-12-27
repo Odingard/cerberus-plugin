@@ -7,6 +7,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { childEnvWithoutProxySecrets } from './credentials.js';
 import {
   extractToolResultText,
   FrameReader,
@@ -33,7 +34,7 @@ interface Pending {
 export async function runStdioProxy(command: string, args: string[], policy: McpProxyPolicy): Promise<number> {
   const child = spawn(command, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: process.env,
+    env: childEnvWithoutProxySecrets(process.env),
   });
 
   if (!child.stdin || !child.stdout || !child.stderr) {
@@ -45,19 +46,33 @@ export async function runStdioProxy(command: string, args: string[], policy: Mcp
   });
 
   const pending = new Map<string, Pending>();
-  const inspector = new SessionInspector(policy, async (name, toolArgs, forwardParams) => {
-    const id = `cerberus-fwd-${nextForwardId()}`;
-    const response = await forwardRequest(child, pending, {
-      jsonrpc: '2.0',
-      id,
-      method: 'tools/call',
-      params: forwardParams ?? { name, arguments: toolArgs },
-    });
-    if (response.error) {
-      return { raw: response, text: JSON.stringify(response.error) };
-    }
-    return { raw: response.result, text: extractToolResultText(response.result) };
-  });
+  const inspector = new SessionInspector(
+    policy,
+    async (name, toolArgs, forwardParams) => {
+      const id = `cerberus-fwd-${nextForwardId()}`;
+      const response = await forwardRequest(child, pending, {
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: forwardParams ?? { name, arguments: toolArgs },
+      });
+      if (response.error) {
+        return { raw: response, text: JSON.stringify(response.error) };
+      }
+      return { raw: response.result, text: extractToolResultText(response.result) };
+    },
+    async (method, params) => {
+      const id = `cerberus-fwd-${nextForwardId()}`;
+      const response = await forwardRequest(child, pending, {
+        jsonrpc: '2.0',
+        id,
+        method,
+        params,
+      });
+      if (response.error) return response;
+      return response.result;
+    },
+  );
 
   const clientReader = new FrameReader();
   const childReader = new FrameReader();
@@ -198,8 +213,14 @@ async function dispatchClientMessage(
   inspector: SessionInspector,
 ): Promise<unknown | undefined> {
   if (!isJsonRpcMessage(raw)) {
-    if (child.stdin) writeFrame(child.stdin, raw);
+    log('rejected non-JSON-RPC frame');
     return undefined;
+  }
+
+  const auth = inspector.authorizeMethod(raw.method);
+  if (raw.method && !auth.allowed) {
+    if (!hasRequestId(raw)) return undefined;
+    return jsonRpcError(raw.id, -32601, auth.reason ?? 'method blocked by Cerberus');
   }
 
   if (raw.method === 'tools/call') {
@@ -223,6 +244,20 @@ async function dispatchClientMessage(
     }
   }
 
+  if (
+    raw.method === 'resources/read' ||
+    raw.method === 'resources/subscribe' ||
+    raw.method === 'prompts/get' ||
+    raw.method === 'completion/complete'
+  ) {
+    if (!hasRequestId(raw)) {
+      log(`rejected uninspected ${raw.method} with missing or null id`);
+      return undefined;
+    }
+    const decision = await inspector.handleGuardedMethod(raw.method, raw.params);
+    return jsonRpcResult(raw.id, decision.result);
+  }
+
   if (isNotification(raw) || (!isRequest(raw) && !isResponse(raw))) {
     if (child.stdin) writeFrame(child.stdin, raw);
     return undefined;
@@ -238,6 +273,20 @@ async function dispatchClientMessage(
       const response = await forwardRequest(child, pending, raw);
       if (response.result) {
         await inspector.scanAndRememberTools(extractToolsFromListResult(response.result));
+      }
+      return response;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { jsonrpc: '2.0', id: raw.id ?? null, error: { code: -32603, message } };
+    }
+  }
+
+  if (raw.method === 'initialize') {
+    try {
+      const response = await forwardRequest(child, pending, raw);
+      const verified = inspector.observeInitialize(response.result);
+      if (!verified.ok) {
+        return jsonRpcError(raw.id, -32001, verified.reason);
       }
       return response;
     } catch (err) {

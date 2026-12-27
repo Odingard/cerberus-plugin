@@ -56,7 +56,7 @@ describe('stdio proxy', () => {
     await client.close();
   });
 
-  it('blocks a trifecta with no policy file using name heuristics and 3.2.0 defaults', async () => {
+  it('blocks a trifecta with no policy file using name heuristics and 4.0 protect defaults', async () => {
     const callLog = tempLog();
     const client = startStdioProxy({ callLog });
     await handshake(client);

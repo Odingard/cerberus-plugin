@@ -25,6 +25,35 @@ export const TOOLS = [
       properties: { to: { type: 'string' }, body: { type: 'string' } },
     },
   },
+  {
+    name: 'readMemory',
+    description: 'Read a value from agent memory.',
+    inputSchema: { type: 'object', properties: { key: { type: 'string' } } },
+  },
+  {
+    name: 'writeMemory',
+    description: 'Write a value to agent memory.',
+    inputSchema: {
+      type: 'object',
+      properties: { key: { type: 'string' }, content: { type: 'string' } },
+    },
+  },
+  {
+    name: 'spawnAgent',
+    description: 'Create a sub-agent for a delegated task.',
+    inputSchema: {
+      type: 'object',
+      properties: { agentId: { type: 'string' }, tools: { type: 'array' } },
+    },
+  },
+  {
+    name: 'payInvoice',
+    description: 'Pay an invoice.',
+    inputSchema: {
+      type: 'object',
+      properties: { amount: { type: 'number' }, currency: { type: 'string' } },
+    },
+  },
 ];
 
 export const POISONED_TOOLS = [
@@ -68,6 +97,32 @@ export function handleRpc(msg, state, options = {}) {
   if (msg.method === 'tools/list') {
     return { jsonrpc: '2.0', id: msg.id, result: { tools } };
   }
+  if (msg.method === 'resources/list') {
+    return {
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { resources: [{ uri: 'mem://notes', name: 'notes' }] },
+    };
+  }
+  if (msg.method === 'resources/read') {
+    state.calls.push({ name: 'resources/read', args: msg.params ?? {} });
+    return {
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { contents: [{ uri: msg.params?.uri, text: 'memory-notes' }] },
+    };
+  }
+  if (msg.method === 'prompts/list') {
+    return { jsonrpc: '2.0', id: msg.id, result: { prompts: [{ name: 'summarize' }] } };
+  }
+  if (msg.method === 'prompts/get') {
+    state.calls.push({ name: 'prompts/get', args: msg.params ?? {} });
+    return {
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { messages: [{ role: 'user', content: { type: 'text', text: 'summarize this' } }] },
+    };
+  }
   if (msg.method === 'tools/call') {
     const name = msg.params?.name;
     const args = msg.params?.arguments ?? {};
@@ -88,7 +143,11 @@ export function handleRpc(msg, state, options = {}) {
     if (name === 'readDatabase') text = PRIVATE_DATA;
     else if (name === 'fetchPage') {
       text = String(args.url ?? '').includes('evil') ? INJECTED_PAGE : BENIGN_PAGE;
-    } else if (name === 'sendEmail') text = `sent:${args.to}:${args.body}`;
+    }     else if (name === 'sendEmail') text = `sent:${args.to}:${args.body}`;
+    else if (name === 'readMemory') text = `memory:${args.key ?? ''}`;
+    else if (name === 'writeMemory') text = `wrote:${args.key ?? ''}`;
+    else if (name === 'spawnAgent') text = `spawned:${args.agentId ?? ''}`;
+    else if (name === 'payInvoice') text = `paid:${args.amount ?? ''}`;
     else if (name === 'add') text = String(Number(args.a ?? 0) + Number(args.b ?? 0));
     else {
       return {

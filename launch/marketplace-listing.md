@@ -26,7 +26,7 @@ This plugin brings Cerberus into your coding agent. Cerberus is bundled into the
 - Run the attack replay demo
 - Analyze a session transcript
 
-**Requirements:** Node 20.11 or newer. Nothing else to install for the plugin, because `@cerberus-ai/core` 3.1.2 is bundled in `server/cerberus-mcp.bundle.mjs`. To guard your own application, add the library to your project with `npm install @cerberus-ai/core` (or `pip install cerberus-ai` for Python).
+**Requirements:** Node 20.11 or newer. Nothing else to install for the plugin, because `@cerberus-ai/core` 4.0.0 is bundled in `server/cerberus-mcp.bundle.mjs`. To guard your own application, add the library to your project with `npm install @cerberus-ai/core` (or `pip install cerberus-ai` for Python).
 
 **Links**
 

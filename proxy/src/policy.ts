@@ -1,23 +1,45 @@
 /**
- * Load cerberus.mcp.yml and turn MCP tools into a Cerberus guard setup.
+ * Load cerberus.mcp.yml and turn MCP tools into a Cerberus 4.0 guard setup.
  *
- * Explicit policy labels always win. Without a file, name/description
- * heuristics label obvious data sources, untrusted fetches, and outbound
- * channels. Remaining unlabeled non-outbound tools stay unlabeled so
- * @cerberus-ai/core 3.2.0 treats them as untrusted for L2.
+ * Explicit policy labels always win. Name inference is advisory and is
+ * confirmed only when the inferred class is not unclassified. Unknown tools
+ * stay unclassified and are held. Argument schemas are derived from the
+ * verified MCP catalog unless the operator declares roles.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { classifyTool } from '@cerberus-ai/core';
-import type { AlertMode, CerberusConfig, UnknownToolPolicy } from '@cerberus-ai/core';
+import {
+  DEFAULT_RUNTIME_LIMITS,
+  confirmToolCapabilities,
+  suggestToolCapabilities,
+} from '@cerberus-ai/core';
+import type {
+  AlertMode,
+  CerberusConfig,
+  IdentityConfig,
+  Principal,
+  RuntimeLimitStore,
+  RuntimeLimits,
+  ToolArgumentSchema,
+  ToolCapabilityClass,
+  ToolPolicySchema,
+  UnknownToolPolicy,
+} from '@cerberus-ai/core';
 import { isObject } from './jsonrpc.js';
+import { createFileLimitStore } from './limits-store.js';
+import { inferOrDeclaredClass, schemaFromInput } from './schema.js';
 import { log } from './log.js';
 
 export interface ToolPolicyEntry {
   trustLevel?: 'trusted' | 'untrusted';
   outbound?: boolean;
+  capability?: ToolCapabilityClass;
+  arguments?: ToolArgumentSchema[];
+  unitCost?: number;
+  paid?: boolean;
 }
 
 export interface McpProxyPolicy {
@@ -26,6 +48,13 @@ export interface McpProxyPolicy {
   unknownToolPolicy: UnknownToolPolicy;
   authorizedDestinations?: string[];
   tools: Record<string, ToolPolicyEntry>;
+  expectedServerId?: string;
+  tenantId: string;
+  principalId: string;
+  limits: Partial<RuntimeLimits>;
+  limitStorePath: string;
+  confirmInferredCapabilities: boolean;
+  holdHighImpact: boolean;
   sourcePath: string | null;
 }
 
@@ -38,17 +67,42 @@ export interface CatalogTool {
 export interface GuardSetup {
   config: CerberusConfig;
   outboundTools: string[];
+  memoryTools: { toolName: string; operation: 'read' | 'write' }[];
 }
+
+const CAPABILITIES: readonly ToolCapabilityClass[] = [
+  'read-private',
+  'read-untrusted',
+  'write',
+  'outbound',
+  'execute-code',
+  'identity',
+  'permission',
+  'financial',
+  'memory',
+  'unclassified',
+];
 
 const DEFAULT_POLICY: McpProxyPolicy = {
   alertMode: 'interrupt',
   threshold: 3,
   unknownToolPolicy: 'untrusted',
   tools: {},
+  tenantId: 'default',
+  principalId: 'mcp-proxy-runtime',
+  limits: {},
+  limitStorePath: defaultLimitStorePath(),
+  confirmInferredCapabilities: true,
+  holdHighImpact: true,
   sourcePath: null,
 };
 
 const POLICY_CANDIDATES = ['cerberus.mcp.yml', 'cerberus.mcp.yaml', 'cerberus.mcp.json'];
+
+export function defaultLimitStorePath(): string {
+  if (process.env.CERBERUS_LIMIT_STORE) return resolve(process.env.CERBERUS_LIMIT_STORE);
+  return resolve(homedir(), '.cerberus', 'mcp-proxy-limits.json');
+}
 
 export function resolvePolicyPath(explicit?: string): string | null {
   if (explicit) return resolve(explicit);
@@ -62,13 +116,32 @@ export function resolvePolicyPath(explicit?: string): string | null {
 
 export function loadPolicy(explicit?: string): McpProxyPolicy {
   const path = resolvePolicyPath(explicit);
-  if (!path) return { ...DEFAULT_POLICY, tools: {} };
+  if (!path) return { ...DEFAULT_POLICY, tools: {}, limits: {}, limitStorePath: defaultLimitStorePath() };
   const raw = readFileSync(path, 'utf8');
   const parsed: unknown = path.endsWith('.json') ? JSON.parse(raw) : parseYaml(raw);
   if (!isObject(parsed)) {
     throw new Error(`Policy file ${path} must contain a YAML or JSON object.`);
   }
   return normalizePolicy(parsed, path);
+}
+
+function parseCapability(value: unknown, path: string, tool: string): ToolCapabilityClass | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !CAPABILITIES.includes(value as ToolCapabilityClass)) {
+    throw new Error(`Policy ${path}: tools.${tool}.capability is not a known capability class.`);
+  }
+  return value as ToolCapabilityClass;
+}
+
+function parseArguments(value: unknown, path: string, tool: string): ToolArgumentSchema[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error(`Policy ${path}: tools.${tool}.arguments must be an array.`);
+  return value.map((entry, index) => {
+    if (!isObject(entry) || typeof entry.name !== 'string' || typeof entry.role !== 'string') {
+      throw new Error(`Policy ${path}: tools.${tool}.arguments[${index}] needs name and role.`);
+    }
+    return { name: entry.name, role: entry.role as ToolArgumentSchema['role'] };
+  });
 }
 
 function normalizePolicy(raw: Record<string, unknown>, path: string): McpProxyPolicy {
@@ -106,6 +179,14 @@ function normalizePolicy(raw: Record<string, unknown>, path: string): McpProxyPo
       tools[name] = {
         ...(trustLevel ? { trustLevel } : {}),
         ...(typeof entry.outbound === 'boolean' ? { outbound: entry.outbound } : {}),
+        ...(parseCapability(entry.capability, path, name)
+          ? { capability: parseCapability(entry.capability, path, name) }
+          : {}),
+        ...(parseArguments(entry.arguments, path, name)
+          ? { arguments: parseArguments(entry.arguments, path, name) }
+          : {}),
+        ...(typeof entry.unitCost === 'number' ? { unitCost: entry.unitCost } : {}),
+        ...(typeof entry.paid === 'boolean' ? { paid: entry.paid } : {}),
       };
     }
   }
@@ -114,6 +195,45 @@ function normalizePolicy(raw: Record<string, unknown>, path: string): McpProxyPo
     ? raw.authorizedDestinations.map(String)
     : undefined;
 
+  const limitsRaw = isObject(raw.limits) ? raw.limits : {};
+  const limits: {
+    maxCallsPerMinute?: number;
+    maxCalls?: number;
+    maxSpend?: number;
+    maxFinancialTransactions?: number;
+    maxSubAgents?: number;
+    maxDelegationDepth?: number;
+    windowMs?: number;
+    currency?: string;
+  } = {};
+  for (const key of [
+    'maxCallsPerMinute',
+    'maxCalls',
+    'maxSpend',
+    'maxFinancialTransactions',
+    'maxSubAgents',
+    'maxDelegationDepth',
+    'windowMs',
+  ] as const) {
+    if (limitsRaw[key] !== undefined) {
+      if (typeof limitsRaw[key] !== 'number') {
+        throw new Error(`Policy ${path}: limits.${key} must be a number.`);
+      }
+      limits[key] = limitsRaw[key];
+    }
+  }
+  if (typeof limitsRaw.currency === 'string') limits.currency = limitsRaw.currency;
+
+  const identity = isObject(raw.identity) ? raw.identity : {};
+  const tenantId =
+    (typeof identity.tenantId === 'string' && identity.tenantId) ||
+    (typeof raw.tenantId === 'string' && raw.tenantId) ||
+    DEFAULT_POLICY.tenantId;
+  const principalId =
+    (typeof identity.principalId === 'string' && identity.principalId) ||
+    (typeof raw.principalId === 'string' && raw.principalId) ||
+    DEFAULT_POLICY.principalId;
+
   return {
     alertMode: (alertMode as AlertMode | undefined) ?? DEFAULT_POLICY.alertMode,
     threshold: typeof threshold === 'number' ? threshold : DEFAULT_POLICY.threshold,
@@ -121,40 +241,113 @@ function normalizePolicy(raw: Record<string, unknown>, path: string): McpProxyPo
       (unknownToolPolicy as UnknownToolPolicy | undefined) ?? DEFAULT_POLICY.unknownToolPolicy,
     ...(authorizedDestinations ? { authorizedDestinations } : {}),
     tools,
+    ...(typeof raw.expectedServerId === 'string' ? { expectedServerId: raw.expectedServerId } : {}),
+    tenantId,
+    principalId,
+    limits,
+    limitStorePath:
+      typeof raw.limitStorePath === 'string' ? resolve(raw.limitStorePath) : defaultLimitStorePath(),
+    confirmInferredCapabilities: raw.confirmInferredCapabilities !== false,
+    holdHighImpact: raw.holdHighImpact !== false,
     sourcePath: path,
   };
 }
 
-export function buildGuardSetup(catalog: readonly CatalogTool[], policy: McpProxyPolicy): GuardSetup {
+export function hostIdentity(policy: McpProxyPolicy): IdentityConfig {
+  const principal: Principal = {
+    id: policy.principalId || 'mcp-proxy-runtime',
+    kind: 'runtime',
+    roles: ['operator'],
+    verified: true,
+    verification: 'host-attested',
+  };
+  return {
+    principal,
+    tenantId: policy.tenantId || 'default',
+    verify: (candidate) =>
+      candidate.id === principal.id &&
+      candidate.kind === principal.kind &&
+      candidate.verification === 'host-attested' &&
+      candidate.verified === true,
+    requireVerified: true,
+  };
+}
+
+export function sharedLimitStore(policy: McpProxyPolicy): RuntimeLimitStore {
+  const path = policy.limitStorePath || defaultLimitStorePath();
+  mkdirSync(dirname(path), { recursive: true });
+  return createFileLimitStore(path);
+}
+
+export function buildGuardSetup(
+  catalog: readonly CatalogTool[],
+  policy: McpProxyPolicy,
+  extraSchemas: readonly ToolPolicySchema[] = [],
+): GuardSetup {
   const trust = new Map<string, 'trusted' | 'untrusted'>();
   const outbound = new Set<string>();
+  const memoryTools: { toolName: string; operation: 'read' | 'write' }[] = [];
+  const suggestions = suggestToolCapabilities(
+    catalog.map((tool) => tool.name),
+    [],
+    Object.fromEntries(catalog.map((tool) => [tool.name, tool.description ?? ''])),
+  );
 
+  const confirmed: Record<string, ToolCapabilityClass> = {};
   for (const tool of catalog) {
     const declared = policy.tools[tool.name];
-    // Classify from the tool name. Descriptions can be poisoned and would
-    // otherwise let an attacker relabel a tool as outbound or trusted.
-    const inferred = classifyTool(tool.name);
+    if (declared?.outbound === true) outbound.add(tool.name);
+    if (declared?.trustLevel) trust.set(tool.name, declared.trustLevel);
 
-    if (declared?.outbound === true || (declared?.outbound !== false && inferred.outbound)) {
-      outbound.add(tool.name);
+    const inferred = inferOrDeclaredClass(
+      tool.name,
+      [...outbound],
+      declared?.capability ?? (declared?.outbound ? 'outbound' : undefined),
+      tool.description,
+    );
+    if (declared?.capability || declared?.outbound || declared?.trustLevel) {
+      confirmed[tool.name] =
+        declared.capability ??
+        (declared.outbound ? 'outbound' : declared.trustLevel === 'trusted' ? 'read-private' : 'read-untrusted');
+    } else if (policy.confirmInferredCapabilities !== false && inferred !== 'unclassified') {
+      confirmed[tool.name] = inferred;
     }
 
-    if (declared?.trustLevel) {
-      trust.set(tool.name, declared.trustLevel);
-      continue;
-    }
-
-    // Keyword match only. classifyTool's low-confidence default-to-trusted
-    // would arm L1 on every unlabeled read, which 3.2.0 deliberately avoids.
-    if (!inferred.lowConfidence && inferred.trustLevel) {
-      trust.set(tool.name, inferred.trustLevel);
+    if (confirmed[tool.name] === 'outbound') outbound.add(tool.name);
+    if (confirmed[tool.name] === 'read-private' && !trust.has(tool.name)) trust.set(tool.name, 'trusted');
+    if (confirmed[tool.name] === 'read-untrusted' && !trust.has(tool.name)) trust.set(tool.name, 'untrusted');
+    if (confirmed[tool.name] === 'memory') {
+      const write = /write|save|store|put|remember/i.test(tool.name);
+      memoryTools.push({ toolName: tool.name, operation: write ? 'write' : 'read' });
     }
   }
 
-  for (const [name, declared] of Object.entries(policy.tools)) {
-    if (declared.trustLevel) trust.set(name, declared.trustLevel);
-    if (declared.outbound === true) outbound.add(name);
-    if (declared.outbound === false) outbound.delete(name);
+  const toolClasses = confirmToolCapabilities(suggestions, confirmed);
+  const toolSchemas: ToolPolicySchema[] = catalog.map((tool) => {
+    const declared = policy.tools[tool.name];
+    const capability = toolClasses[tool.name] ?? 'unclassified';
+    const schema = schemaFromInput(tool.name, capability, tool.parameters, declared?.arguments);
+    return {
+      ...schema,
+      ...(declared?.unitCost !== undefined ? { unitCost: declared.unitCost } : {}),
+      ...(declared?.paid !== undefined ? { paid: declared.paid } : {}),
+    };
+  });
+
+  for (const extra of extraSchemas) {
+    if (!toolSchemas.some((schema) => schema.toolName === extra.toolName)) {
+      toolSchemas.push(extra);
+    }
+    if (extra.capability === 'outbound') outbound.add(extra.toolName);
+    if (extra.capability === 'memory') {
+      memoryTools.push({
+        toolName: extra.toolName,
+        operation: extra.toolName.includes('write') ? 'write' : 'read',
+      });
+    }
+    if (extra.capability === 'read-private') trust.set(extra.toolName, 'trusted');
+    if (extra.capability === 'read-untrusted') trust.set(extra.toolName, 'untrusted');
+    toolClasses[extra.toolName] = extra.capability;
   }
 
   if (policy.alertMode === 'interrupt' && outbound.size > 0) {
@@ -166,11 +359,6 @@ export function buildGuardSetup(catalog: readonly CatalogTool[], policy: McpProx
         log(
           `interrupt mode needs a trusted tool so L1 can fire; labeled "${candidate.name}" as trusted. Set tools.${candidate.name}.trustLevel in cerberus.mcp.yml to confirm.`,
         );
-      } else {
-        trust.set('__cerberus_l1_anchor__', 'trusted');
-        log(
-          'interrupt mode needs a trusted tool so L1 can fire; no non-outbound tool was available to label. Add a trusted data source in cerberus.mcp.yml.',
-        );
       }
     }
   }
@@ -179,14 +367,25 @@ export function buildGuardSetup(catalog: readonly CatalogTool[], policy: McpProx
     alertMode: policy.alertMode,
     threshold: policy.threshold,
     unknownToolPolicy: policy.unknownToolPolicy,
+    memoryTracking: memoryTools.length > 0,
+    multiAgent: true,
+    identity: hostIdentity(policy),
     trustOverrides: [...trust.entries()].map(([toolName, trustLevel]) => ({ toolName, trustLevel })),
     toolDescriptions: catalog.map((tool) => ({
       name: tool.name,
       description: tool.description ?? '',
       ...(tool.parameters ? { parameters: tool.parameters } : {}),
     })),
+    policy: {
+      preset: 'protect',
+      toolClasses,
+      toolSchemas,
+      holdHighImpact: policy.holdHighImpact !== false,
+      limits: { ...DEFAULT_RUNTIME_LIMITS, ...policy.limits },
+      limitStore: sharedLimitStore(policy),
+    },
     ...(policy.authorizedDestinations ? { authorizedDestinations: policy.authorizedDestinations } : {}),
   };
 
-  return { config, outboundTools: [...outbound] };
+  return { config, outboundTools: [...outbound], memoryTools };
 }

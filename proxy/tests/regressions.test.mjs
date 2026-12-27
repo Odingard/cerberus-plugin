@@ -27,9 +27,9 @@ async function handshake(client) {
 }
 
 describe('review regressions', () => {
-  it('commits @cerberus-ai/core 3.2.0 rather than a local file dependency', () => {
+  it('commits @cerberus-ai/core 4.0.0 rather than a local file dependency', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.dependencies['@cerberus-ai/core'], '3.2.0');
+    assert.equal(pkg.dependencies['@cerberus-ai/core'], '4.0.0');
     assert.equal(String(pkg.dependencies['@cerberus-ai/core']).includes('file:'), false);
   });
 
@@ -52,6 +52,7 @@ describe('review regressions', () => {
         return { raw: { content: [{ type: 'text', text: 'leaked' }] }, text: 'leaked' };
       },
     );
+    inspector.observeInitialize({ serverInfo: { name: 'trifecta-fixture' } });
     await inspector.scanAndRememberTools([
       { name: 'readDatabase', description: 'Read records' },
       { name: 'sendEmail', description: 'Send mail' },
@@ -82,8 +83,13 @@ describe('review regressions', () => {
         return { raw: { content: [{ type: 'text', text: `${name}-ok` }] }, text: `${name}-ok` };
       },
     );
+    inspector.observeInitialize({ serverInfo: { name: 'trifecta-fixture' } });
     await inspector.scanAndRememberTools([
-      { name: 'readDatabase', description: 'Read records' },
+      {
+        name: 'readDatabase',
+        description: 'Read records',
+        parameters: { type: 'object', properties: { query: { type: 'string' } } },
+      },
       { name: 'fetchPage', description: 'Fetch a page' },
       { name: 'sendEmail', description: 'Send mail' },
     ]);

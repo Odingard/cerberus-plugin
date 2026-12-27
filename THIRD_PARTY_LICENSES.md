@@ -2,7 +2,7 @@
 
 server/cerberus-mcp.bundle.mjs includes the packages below. Each is MIT licensed.
 
-## @cerberus-ai/core 3.1.2
+## @cerberus-ai/core 4.0.0
 
 ```
 MIT License

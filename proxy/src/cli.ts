@@ -65,6 +65,9 @@ function printHelp(): void {
 stdio:
   cerberus-mcp-proxy [--policy cerberus.mcp.yml] -- <command> [args...]
 
+Upstream credentials stay in this process:
+  CERBERUS_UPSTREAM_AUTHORIZATION, CERBERUS_UPSTREAM_API_KEY
+
 Streamable HTTP:
   cerberus-mcp-proxy --listen 4100 --upstream https://server/mcp [--policy cerberus.mcp.yml]
 
@@ -93,7 +96,8 @@ async function main(): Promise<void> {
 
   const policy = loadPolicy(options.policy);
   if (policy.sourcePath) log(`loaded policy ${policy.sourcePath}`);
-  else log('no cerberus.mcp.yml found; using 3.2.0 defaults plus name heuristics');
+  else log('no cerberus.mcp.yml found; using 4.0 protect defaults plus confirmed name inference');
+  log('Cerberus protects only MCP traffic that passes through this proxy. Direct upstream access is unprotected.');
 
   if (options.listen !== undefined) {
     if (!options.upstream) {
