@@ -173,7 +173,7 @@ export function writeSignedCatalog({
     signature: sign(null, Buffer.from(JSON.stringify(canonical(payload))), privateKey).toString('hex'),
     keyId: 'test-owner',
   };
-  const key = createHash('sha256').update(`${connectionId}\n${serverName}\n${serverVersion}`).digest('hex');
+  const key = createHash('sha256').update(connectionId).digest('hex');
   mkdirSync(dirname(catalogStore), { recursive: true });
   writeFileSync(catalogStore, JSON.stringify({ catalogs: { [key]: signed } }));
   return signed;

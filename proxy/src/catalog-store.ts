@@ -1,9 +1,9 @@
 /**
  * Persist owner-signed MCP catalog approvals.
  *
- * Unsigned files, environment flags, and working-directory policy files
- * are not approval. The proxy accepts a catalog only when the Ed25519
- * signature verifies with the owner public key.
+ * Approvals are keyed by the stable connection. Server name, version, and
+ * tool fingerprints are part of the signed payload and are compared on
+ * every catalog observation.
  */
 
 import { createHash } from 'node:crypto';
@@ -13,6 +13,12 @@ import { dirname, resolve } from 'node:path';
 import { canonicalApprovalJson, type ToolCapabilityClass } from '@cerberus-ai/core';
 import { createOwnerVerifier } from './owner-keys.js';
 import { isObject } from './jsonrpc.js';
+
+export interface CatalogToolSnapshot {
+  hash: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+}
 
 export interface CatalogApprovalPayload {
   connectionId: string;
@@ -35,9 +41,11 @@ export interface PendingCatalog {
   connectionId: string;
   serverName: string;
   serverVersion: string;
-  tools: Record<string, string>;
+  previousServerName?: string;
+  previousServerVersion?: string;
+  tools: Record<string, CatalogToolSnapshot>;
   suggestedCapabilities: Record<string, ToolCapabilityClass>;
-  previousTools?: Record<string, string>;
+  previousTools?: Record<string, CatalogToolSnapshot>;
   changes: string[];
   createdAt: number;
 }
@@ -61,8 +69,8 @@ export function connectionIdFromEnv(): string {
   return 'default-connection';
 }
 
-export function catalogKey(connectionId: string, serverName: string, serverVersion: string): string {
-  return createHash('sha256').update(`${connectionId}\n${serverName}\n${serverVersion}`).digest('hex');
+export function catalogKey(connectionId: string): string {
+  return createHash('sha256').update(connectionId).digest('hex');
 }
 
 export function approvalPayload(entry: CatalogApprovalPayload): string {
@@ -136,12 +144,16 @@ export function verifySignedApproval(entry: unknown): SignedCatalogApproval | un
 
 export function loadApprovedCatalog(
   connectionId: string,
-  serverName: string,
-  serverVersion: string,
   path = defaultCatalogStorePath(),
 ): SignedCatalogApproval | undefined {
   const store = readStore(path);
-  return verifySignedApproval(store.catalogs[catalogKey(connectionId, serverName, serverVersion)]);
+  const direct = verifySignedApproval(store.catalogs[catalogKey(connectionId)]);
+  if (direct) return direct;
+  for (const entry of Object.values(store.catalogs)) {
+    const verified = verifySignedApproval(entry);
+    if (verified?.connectionId === connectionId) return verified;
+  }
+  return undefined;
 }
 
 export function saveSignedCatalog(entry: SignedCatalogApproval, path = defaultCatalogStorePath()): void {
@@ -150,7 +162,7 @@ export function saveSignedCatalog(entry: SignedCatalogApproval, path = defaultCa
     throw new Error('Refusing to save an unsigned or unverifiable catalog approval.');
   }
   const store = readStore(path);
-  store.catalogs[catalogKey(entry.connectionId, entry.serverName, entry.serverVersion)] = verified;
+  store.catalogs[catalogKey(entry.connectionId)] = verified;
   writeStore(path, store);
 }
 
@@ -179,6 +191,16 @@ export function fingerprintsMatch(
   return approvedNames.every((name, index) => name === presentedNames[index] && approved.tools[name] === presented[name]);
 }
 
+export function catalogMatchesApproval(
+  approved: SignedCatalogApproval | undefined,
+  presented: { serverName: string; serverVersion: string; tools: Record<string, string> },
+): boolean {
+  if (!approved) return false;
+  if (approved.serverName !== presented.serverName) return false;
+  if (approved.serverVersion !== presented.serverVersion) return false;
+  return fingerprintsMatch(approved, presented.tools);
+}
+
 export function changedToolNames(
   approved: { tools: Record<string, string> } | undefined,
   presented: Record<string, string>,
@@ -186,4 +208,34 @@ export function changedToolNames(
   if (!approved) return Object.keys(presented);
   const names = new Set([...Object.keys(approved.tools), ...Object.keys(presented)]);
   return [...names].filter((name) => approved.tools[name] !== presented[name]);
+}
+
+export function describeCatalogChanges(
+  approved: SignedCatalogApproval | undefined,
+  presented: {
+    serverName: string;
+    serverVersion: string;
+    tools: Record<string, CatalogToolSnapshot>;
+  },
+): string[] {
+  const changes: string[] = [];
+  if (!approved) {
+    changes.push('no signed approval exists for this connection');
+    return changes;
+  }
+  if (approved.serverName !== presented.serverName) {
+    changes.push(`server name changed from ${approved.serverName} to ${presented.serverName}`);
+  }
+  if (approved.serverVersion !== presented.serverVersion) {
+    changes.push(`server version changed from ${approved.serverVersion} to ${presented.serverVersion}`);
+  }
+  const names = new Set([...Object.keys(approved.tools), ...Object.keys(presented.tools)]);
+  for (const name of [...names].sort()) {
+    const next = presented.tools[name];
+    const previous = approved.tools[name];
+    if (!previous && next) changes.push(`tool added: ${name}`);
+    else if (previous && !next) changes.push(`tool removed: ${name}`);
+    else if (previous && next && previous !== next.hash) changes.push(`tool changed: ${name}`);
+  }
+  return changes;
 }

@@ -350,9 +350,10 @@ export function buildGuardSetup(
       if (!WRITE_OR_SEND.has(yamlClass) || approved) {
         confirmed[tool.name] = yamlClass;
       }
-    } else if (inferred !== 'unclassified' && !WRITE_OR_SEND.has(inferred)) {
-      // Name inference may suggest a read class. Write and send stay
-      // unclassified until a signed owner approval confirms them.
+    } else if (!approved && inferred !== 'unclassified' && !WRITE_OR_SEND.has(inferred)) {
+      // Name inference may suggest a read class only before this
+      // connection has a signed approval. After that, changed or new
+      // tools stay unclassified until the owner signs again.
       confirmed[tool.name] = inferred;
     }
 

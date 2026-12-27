@@ -10,7 +10,7 @@ import { redirectConsoleToStderr, log } from './log.js';
 import { loadPolicy } from './policy.js';
 import { runStdioProxy } from './stdio.js';
 import { runHttpProxy } from './http.js';
-import { runBrowserApproval, runInteractiveApproval } from './approve.js';
+import { importSignedApproval, runBrowserApproval, runInteractiveApproval } from './approve.js';
 import { ensureOwnerKeypair } from './owner-keys.js';
 
 redirectConsoleToStderr();
@@ -25,6 +25,7 @@ interface CliOptions {
   help: boolean;
   commandName?: 'approve' | 'owner-init';
   browser: boolean;
+  importPath?: string;
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -38,6 +39,10 @@ function parseArgs(argv: string[]): CliOptions {
     if (token === undefined) break;
     if (token === '--browser') {
       options.browser = true;
+      continue;
+    }
+    if (token === '--import') {
+      options.importPath = rest.shift();
       continue;
     }
     if (token === '--') {
@@ -80,6 +85,7 @@ owner approval:
   cerberus-mcp-proxy owner-init
   cerberus-mcp-proxy approve
   cerberus-mcp-proxy approve --browser
+  cerberus-mcp-proxy approve --import signed-approval.json
 
 Upstream credentials stay in this process:
   CERBERUS_UPSTREAM_AUTHORIZATION, CERBERUS_UPSTREAM_API_KEY
@@ -113,11 +119,24 @@ async function main(): Promise<void> {
   if (options.commandName === 'owner-init') {
     const keys = ensureOwnerKeypair();
     log(`owner public key: ${keys.publicKeyPath}`);
-    log('Keep the private key off the agent host path and out of MCP.');
+    log('Local standalone keys do not protect against an agent with full access to the same OS account.');
+    log('Prefer an external owner key, such as the Cerberus console, when the agent shares this account.');
+    log('Cerberus does not add system-level process protection.');
     process.exit(0);
     return;
   }
   if (options.commandName === 'approve') {
+    if (options.importPath) {
+      try {
+        importSignedApproval(options.importPath);
+        log('Imported a catalog approval signed by the owner key.');
+        process.exit(0);
+      } catch (err) {
+        log(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
+      return;
+    }
     const code = options.browser ? await runBrowserApproval() : await runInteractiveApproval();
     process.exit(code);
     return;

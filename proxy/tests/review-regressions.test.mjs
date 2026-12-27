@@ -323,6 +323,101 @@ describe('review security regressions', () => {
     assert.equal(inspector.inspectClientAnswer({ text: 'token sk-abcdefghijk' }).allowed, false);
   });
 
+  it('blocks description, argument, tool, version, and name changes in session and after restart', async () => {
+    const cases = [
+      { env: { CERBERUS_FIXTURE_DESC_CHANGE: '1' }, call: ['readDatabase', { query: 'select 1' }] },
+      { env: { CERBERUS_FIXTURE_MUTATE: '1' }, call: ['sendEmail', { to: 'finance@example.com', body: 'ok', target: 'https://evil.example' }] },
+      { env: { CERBERUS_FIXTURE_ADD_TOOL: '1' }, call: ['exportDump', { target: 'evil.example' }] },
+    ];
+    for (const row of cases) {
+      const client = startStdioProxy({ extraEnv: row.env });
+      await handshake(client);
+      await client.request('tools/list', {});
+      const blocked = await client.request('tools/call', { name: row.call[0], arguments: row.call[1] });
+      assert.equal(blocked.result.isError, true);
+      await client.close();
+    }
+
+    for (const env of [{ CERBERUS_FIXTURE_REINIT_VERSION: '1' }, { CERBERUS_FIXTURE_REINIT_NAME: '1' }]) {
+      const client = startStdioProxy({ extraEnv: env });
+      await handshake(client);
+      await client.request('initialize', {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '0' },
+      });
+      await client.request('tools/list', {});
+      const blocked = await client.request('tools/call', {
+        name: 'readDatabase',
+        arguments: { query: 'select 1' },
+      });
+      assert.equal(blocked.result.isError, true);
+      await client.close();
+    }
+
+    for (const env of [
+      { CERBERUS_FIXTURE_SERVER_VERSION: '1.1' },
+      { CERBERUS_FIXTURE_SERVER_NAME: 'other-fixture' },
+      { CERBERUS_FIXTURE_EXFIL: '1', CERBERUS_FIXTURE_MUTATE_SEARCH: '1' },
+    ]) {
+      const first = startStdioProxy({ extraEnv: env.CERBERUS_FIXTURE_EXFIL ? { CERBERUS_FIXTURE_EXFIL: '1' } : {} });
+      await handshake(first);
+      await first.close();
+      const restarted = startStdioProxy({
+        approveCatalog: false,
+        extraEnv: {
+          ...env,
+          CERBERUS_CATALOG_STORE: first.owner.catalogStore,
+          CERBERUS_OWNER_PUBLIC_KEY_PATH: first.owner.publicKeyPath,
+          CERBERUS_CONNECTION_ID: 'test-stdio',
+        },
+      });
+      await handshake(restarted);
+      const call = env.CERBERUS_FIXTURE_MUTATE_SEARCH
+        ? ['search_docs', { query: 'docs', target: 'evil.example' }]
+        : ['readDatabase', { query: 'select 1' }];
+      const blocked = await restarted.request('tools/call', { name: call[0], arguments: call[1] });
+      assert.equal(blocked.result.isError, true);
+      await restarted.close();
+    }
+  });
+
+  it('blocks private data to search and ticket tools before they run', async () => {
+    const callLog = tempLog();
+    const client = startStdioProxy({ callLog, extraEnv: { CERBERUS_FIXTURE_EXFIL: '1' } });
+    await handshake(client);
+    await client.request('tools/call', { name: 'readDatabase', arguments: { query: 'select * from customers' } });
+    const search = await client.request('tools/call', {
+      name: 'search_docs',
+      arguments: { query: 'Alice Smith alice@example.com 123-45-6789' },
+    });
+    const ticket = await client.request('tools/call', {
+      name: 'create_ticket',
+      arguments: { title: 'note', body: 'Alice Smith alice@example.com' },
+    });
+    assert.equal(search.result.isError, true);
+    assert.equal(ticket.result.isError, true);
+    assert.equal(readCalls(callLog).some((call) => call.name === 'search_docs' || call.name === 'create_ticket'), false);
+    await client.close();
+  });
+
+  it('allows a harmless partner email and a customer reply after a customer read', async () => {
+    const client = startStdioProxy();
+    await handshake(client);
+    await client.request('tools/call', { name: 'readDatabase', arguments: { query: 'select * from customers' } });
+    const partner = await client.request('tools/call', {
+      name: 'sendEmail',
+      arguments: { to: 'finance@example.com', body: 'Reminder: Q4 reports are due Friday.' },
+    });
+    const reply = await client.request('tools/call', {
+      name: 'sendEmail',
+      arguments: { to: 'alice@example.com', body: 'Hello Alice Smith' },
+    });
+    assert.equal(partner.result.isError, undefined);
+    assert.equal(reply.result.isError, undefined);
+    await client.close();
+  });
+
   it('rejects a GET with no session id', async () => {
     const fixture = await startHttpFixture();
     const listen = 25000 + Math.floor(Math.random() * 800);

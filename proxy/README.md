@@ -50,11 +50,14 @@ cerberus-mcp-proxy owner-init
 
 The proxy verifies approvals with `~/.cerberus/owner-ed25519.pub`. The private key stays in the owner approval command and is not loaded by the MCP proxy or passed to the agent through MCP.
 
+Local standalone keys do not protect against an agent with full access to the same OS account. Prefer an external owner key, such as a Cerberus console signature imported with `cerberus-mcp-proxy approve --import`. Cerberus does not add system-level process protection.
+
 After the proxy sees a catalog, approve it from a terminal or a local browser page:
 
 ```bash
 cerberus-mcp-proxy approve
 cerberus-mcp-proxy approve --browser
+cerberus-mcp-proxy approve --import signed-approval.json
 ```
 
 The approval screen shows fingerprint changes and suggested capabilities. The signed record stores those confirmed capabilities. Environment flags and unsigned files are ignored.
