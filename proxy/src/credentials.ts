@@ -48,11 +48,14 @@ export function redactSecrets(text: string): string {
 
 export function childEnvWithoutProxySecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next = { ...env };
-  // The upstream MCP server may still need its own service credentials.
-  // Proxy-only control secrets stay out of the child when they are not
-  // also required by that server.
+  // Proxy-held upstream HTTP credentials stay in this process. A stdio
+  // server receives only credentials the operator intended for that child.
   delete next.CERBERUS_APPROVAL_KEY;
   delete next.CERBERUS_SNAPSHOT_SECRET;
   delete next.CERBERUS_LIMIT_STORE;
+  delete next.CERBERUS_CATALOG_STORE;
+  delete next.CERBERUS_UPSTREAM_AUTHORIZATION;
+  delete next.CERBERUS_UPSTREAM_API_KEY;
+  delete next.CERBERUS_APPROVE_CATALOG;
   return next;
 }

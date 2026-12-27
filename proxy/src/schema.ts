@@ -56,10 +56,9 @@ export function inferOrDeclaredClass(
   toolName: string,
   outboundTools: readonly string[],
   declared?: ToolCapabilityClass,
-  description?: string,
 ): ToolCapabilityClass {
   if (declared) return declared;
-  return inferCapabilityClass(toolName, outboundTools, description);
+  return inferCapabilityClass(toolName, outboundTools);
 }
 
 export const RESOURCE_READ_SCHEMA: ToolPolicySchema = {

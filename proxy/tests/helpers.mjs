@@ -88,6 +88,8 @@ export function startStdioProxy({ serverArgs = [], policy, callLog, extraEnv = {
     env: {
       ...process.env,
       CERBERUS_LIMIT_STORE: limitStore,
+      CERBERUS_CATALOG_STORE: extraEnv.CERBERUS_CATALOG_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-catalog-')), 'catalogs.json'),
+      CERBERUS_CONNECTION_ID: extraEnv.CERBERUS_CONNECTION_ID ?? 'test-stdio',
       ...(callLog ? { CERBERUS_FIXTURE_CALL_LOG: callLog } : {}),
       ...extraEnv,
     },
@@ -144,7 +146,13 @@ export async function startHttpProxy({ upstream, policy, listen, extraEnv = {} }
   const limitStore = extraEnv.CERBERUS_LIMIT_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-limits-')), 'limits.json');
   const child = spawn(process.execPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, CERBERUS_LIMIT_STORE: limitStore, ...extraEnv },
+    env: {
+      ...process.env,
+      CERBERUS_LIMIT_STORE: limitStore,
+      CERBERUS_CATALOG_STORE: extraEnv.CERBERUS_CATALOG_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-catalog-')), 'catalogs.json'),
+      CERBERUS_CONNECTION_ID: extraEnv.CERBERUS_CONNECTION_ID ?? 'test-http',
+      ...extraEnv,
+    },
   });
   let stderr = '';
   child.stderr.setEncoding('utf8');

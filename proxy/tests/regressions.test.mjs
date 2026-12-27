@@ -100,7 +100,11 @@ describe('review regressions', () => {
     process.env.CERBERUS_MCP_PROXY_TEST_FAIL_REPLAY = '1';
     try {
       await inspector.scanAndRememberTools([
-        { name: 'readDatabase', description: 'Read records' },
+        {
+          name: 'readDatabase',
+          description: 'Read records',
+          parameters: { type: 'object', properties: { query: { type: 'string' } } },
+        },
         { name: 'fetchPage', description: 'Fetch a page' },
         { name: 'sendEmail', description: 'Send mail' },
       ]);

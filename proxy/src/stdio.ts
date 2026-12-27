@@ -46,6 +46,7 @@ export async function runStdioProxy(command: string, args: string[], policy: Mcp
   });
 
   const pending = new Map<string, Pending>();
+  const pendingServer = new Map<string, string>();
   const inspector = new SessionInspector(
     policy,
     async (name, toolArgs, forwardParams) => {
@@ -106,7 +107,7 @@ export async function runStdioProxy(command: string, args: string[], policy: Mcp
         return;
       }
       for (const raw of messages) {
-        void handleChildMessage(raw, pending);
+        void handleChildMessage(raw, pending, pendingServer, inspector, child);
       }
     });
 
@@ -119,7 +120,7 @@ export async function runStdioProxy(command: string, args: string[], policy: Mcp
         return;
       }
       for (const raw of messages) {
-        void handleClientMessage(raw, child, pending, inspector);
+        void handleClientMessage(raw, child, pending, pendingServer, inspector);
       }
     });
 
@@ -164,21 +165,48 @@ function forwardRequest(
   });
 }
 
-async function handleChildMessage(raw: unknown, pending: Map<string, Pending>): Promise<void> {
+async function handleChildMessage(
+  raw: unknown,
+  pending: Map<string, Pending>,
+  pendingServer: Map<string, string>,
+  inspector: SessionInspector,
+  child: ChildProcess,
+): Promise<void> {
   const batch = Array.isArray(raw) ? raw : [raw];
   const passthrough: unknown[] = [];
   for (const item of batch) {
     if (!isJsonRpcMessage(item)) {
+      log('dropped non-JSON-RPC upstream frame');
+      continue;
+    }
+    if (isResponse(item)) {
+      if (pending.has(pendingKey(item.id))) {
+        const waiter = pending.get(pendingKey(item.id));
+        pending.delete(pendingKey(item.id));
+        waiter?.resolve(item);
+        continue;
+      }
+      log(`dropped unmatched upstream response id=${String(item.id)}`);
+      continue;
+    }
+    if (isRequest(item) || (typeof item.method === 'string' && item.id !== undefined && item.id !== null)) {
+      const auth = inspector.authorizeServerRequest(item.method);
+      if (!auth.allowed) {
+        log(`blocked server-initiated ${item.method}`);
+        if (child.stdin) {
+          writeFrame(child.stdin, jsonRpcError(item.id, -32601, auth.reason ?? 'server request blocked'));
+        }
+        continue;
+      }
+      pendingServer.set(pendingKey(item.id), item.method ?? '');
       passthrough.push(item);
       continue;
     }
-    if (isResponse(item) && pending.has(pendingKey(item.id))) {
-      const waiter = pending.get(pendingKey(item.id));
-      pending.delete(pendingKey(item.id));
-      waiter?.resolve(item);
+    if (isNotification(item)) {
+      passthrough.push(item);
       continue;
     }
-    passthrough.push(item);
+    log('dropped unrecognized upstream frame');
   }
   if (passthrough.length === 1 && !Array.isArray(raw)) {
     writeFrame(process.stdout, passthrough[0]);
@@ -191,18 +219,19 @@ async function handleClientMessage(
   raw: unknown,
   child: ChildProcess,
   pending: Map<string, Pending>,
+  pendingServer: Map<string, string>,
   inspector: SessionInspector,
 ): Promise<void> {
   if (Array.isArray(raw)) {
     const replies: unknown[] = [];
     for (const item of raw) {
-      const reply = await dispatchClientMessage(item, child, pending, inspector);
+      const reply = await dispatchClientMessage(item, child, pending, pendingServer, inspector);
       if (reply !== undefined) replies.push(reply);
     }
     if (replies.length > 0) writeFrame(process.stdout, replies);
     return;
   }
-  const reply = await dispatchClientMessage(raw, child, pending, inspector);
+  const reply = await dispatchClientMessage(raw, child, pending, pendingServer, inspector);
   if (reply !== undefined) writeFrame(process.stdout, reply);
 }
 
@@ -210,6 +239,7 @@ async function dispatchClientMessage(
   raw: unknown,
   child: ChildProcess,
   pending: Map<string, Pending>,
+  pendingServer: Map<string, string>,
   inspector: SessionInspector,
 ): Promise<unknown | undefined> {
   if (!isJsonRpcMessage(raw)) {
@@ -247,7 +277,9 @@ async function dispatchClientMessage(
   if (
     raw.method === 'resources/read' ||
     raw.method === 'resources/subscribe' ||
+    raw.method === 'resources/list' ||
     raw.method === 'prompts/get' ||
+    raw.method === 'prompts/list' ||
     raw.method === 'completion/complete'
   ) {
     if (!hasRequestId(raw)) {
@@ -264,6 +296,19 @@ async function dispatchClientMessage(
   }
 
   if (isResponse(raw)) {
+    if (!pendingServer.has(pendingKey(raw.id))) {
+      log(`dropped unmatched client response id=${String(raw.id)}`);
+      return undefined;
+    }
+    pendingServer.delete(pendingKey(raw.id));
+    const inspected = inspector.inspectClientAnswer(raw.result ?? raw.error);
+    if (!inspected.allowed) {
+      log(`blocked client answer: ${inspected.reason}`);
+      if (child.stdin) {
+        writeFrame(child.stdin, jsonRpcError(raw.id, -32002, inspected.reason ?? 'client answer blocked'));
+      }
+      return undefined;
+    }
     if (child.stdin) writeFrame(child.stdin, raw);
     return undefined;
   }

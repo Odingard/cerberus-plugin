@@ -3,6 +3,8 @@ threshold: 3
 holdHighImpact: false
 authorizedDestinations:
   - example.com
+delegationTools:
+  - spawnAgent
 limits:
   maxCallsPerMinute: 3
   maxCalls: 3
@@ -17,6 +19,10 @@ tools:
     capability: read-untrusted
   sendEmail:
     capability: outbound
+  readMemory:
+    capability: memory
+  writeMemory:
+    capability: memory
   spawnAgent:
     capability: identity
   payInvoice:

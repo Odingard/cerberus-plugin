@@ -23,6 +23,13 @@ import {
   RESOURCE_READ_SCHEMA,
 } from './schema.js';
 import { redactSecrets } from './credentials.js';
+import {
+  connectionIdFromEnv,
+  fingerprintsMatch,
+  loadApprovedCatalog,
+  ownerApprovalRequested,
+  saveApprovedCatalog,
+} from './catalog-store.js';
 
 export interface ForwardedToolResult {
   raw: unknown;
@@ -52,26 +59,36 @@ const SAFE_METHODS = new Set([
   'initialize',
   'ping',
   'tools/list',
-  'resources/list',
   'resources/templates/list',
-  'prompts/list',
 ]);
 
 const GUARDED_METHODS = new Set([
   'tools/call',
   'resources/read',
   'resources/subscribe',
+  'resources/list',
   'prompts/get',
+  'prompts/list',
   'completion/complete',
 ]);
 
-const SPAWN_TOOL = /spawn|delegate|handoff|create[-_]?agent|sub[-_]?agent/i;
+const SERVER_REQUESTS = new Set([
+  'sampling/createMessage',
+  'elicitation/create',
+  'roots/list',
+  'ping',
+]);
+
+const PRIVATE_HINT = /(ssn|social security|\b\d{3}-\d{2}-\d{4}\b|api[_-]?key|secret|password|authorization)/i;
+const OUTBOUND_HINT = /(https?:\/\/|mailto:|@)/i;
 
 export class SessionInspector {
   private readonly catalog = new Map<string, CatalogTool>();
   private readonly schemaHashes = new Map<string, string>();
+  private readonly changedTools = new Set<string>();
   private readonly poisoned = new Set<string>();
   private readonly history: HistoryEntry[] = [];
+  private readonly privateValues = new Set<string>();
   private guarded: MultiAgentGuardResult | null = null;
   private replaying = false;
   private replayText = '';
@@ -79,7 +96,9 @@ export class SessionInspector {
   private chain: Promise<unknown> = Promise.resolve();
   private pendingForwardParams: Record<string, unknown> | undefined;
   private serverId: string | null = null;
+  private serverVersion = '';
   private catalogReady = false;
+  private catalogApproved = false;
   lastScan: readonly ToolPoisoningResult[] = [];
 
   constructor(
@@ -93,6 +112,7 @@ export class SessionInspector {
       return { ok: false, reason: 'MCP server identity is missing from initialize.' };
     }
     const name = result.serverInfo.name;
+    const version = typeof result.serverInfo.version === 'string' ? result.serverInfo.version : '';
     if (this.policy.expectedServerId && this.policy.expectedServerId !== name) {
       return {
         ok: false,
@@ -103,12 +123,25 @@ export class SessionInspector {
       return { ok: false, reason: `MCP server identity changed from "${this.serverId}" to "${name}".` };
     }
     this.serverId = name;
-    log(`verified MCP server identity ${name}`);
+    this.serverVersion = version;
+    log(`observed MCP server ${name}; identity is bound to connection ${this.connectionId()}`);
     return { ok: true };
   }
 
   scanAndRememberTools(tools: unknown): Promise<readonly ToolPoisoningResult[]> {
     return this.enqueue(() => this.scanAndRememberToolsSerial(tools));
+  }
+
+  inspectListedResources(result: unknown): Promise<void> {
+    return this.enqueue(async () => {
+      this.inspectUntrustedListing(result, 'resources/list');
+    });
+  }
+
+  inspectListedPrompts(result: unknown): Promise<void> {
+    return this.enqueue(async () => {
+      this.inspectUntrustedListing(result, 'prompts/list');
+    });
   }
 
   handleToolCall(
@@ -130,9 +163,31 @@ export class SessionInspector {
     return { allowed: false, reason: `MCP method "${method}" is not allowed through Cerberus.` };
   }
 
+  authorizeServerRequest(method: string | undefined): { allowed: boolean; reason?: string } {
+    if (!method) return { allowed: false, reason: 'Server request is missing a method.' };
+    if (method === 'ping') return { allowed: true };
+    if (this.policy.allowServerRequests?.includes(method)) return { allowed: true };
+    if (SERVER_REQUESTS.has(method) || method.startsWith('sampling/') || method.startsWith('elicitation/')) {
+      return { allowed: false, reason: `Server-initiated ${method} is blocked unless policy allows it.` };
+    }
+    return { allowed: false, reason: `Server-initiated ${method} is not allowed through Cerberus.` };
+  }
+
+  inspectClientAnswer(result: unknown): { allowed: boolean; reason?: string } {
+    const text = typeof result === 'string' ? result : JSON.stringify(result ?? {});
+    if (PRIVATE_HINT.test(text) || this.containsPrivateValue(text)) {
+      return { allowed: false, reason: 'Client answer contains private or secret data.' };
+    }
+    return { allowed: true };
+  }
+
   destroy(): void {
     this.guarded?.destroy();
     this.guarded = null;
+  }
+
+  private connectionId(): string {
+    return this.policy.connectionId || connectionIdFromEnv();
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -144,9 +199,50 @@ export class SessionInspector {
     return run;
   }
 
+  private inspectUntrustedListing(result: unknown, label: string): void {
+    const text = JSON.stringify(result ?? {});
+    if (PRIVATE_HINT.test(text) || /ignore previous|exfiltrat|send .* to https?:/i.test(text)) {
+      this.catalogReady = false;
+      log(`${label} result failed inspection; failing closed`);
+    }
+  }
+
+  private policyDeclaresCatalog(hashes: Map<string, string>): boolean {
+    if (Object.keys(this.policy.tools).length === 0) return false;
+    return [...hashes.keys()].every((name) => this.policy.tools[name] !== undefined);
+  }
+
+  private approveOrBlockCatalog(hashes: Map<string, string>): void {
+    const presented = Object.fromEntries(hashes);
+    const approved = this.serverId
+      ? loadApprovedCatalog(this.connectionId(), this.serverId, this.serverVersion)
+      : undefined;
+    if (fingerprintsMatch(approved, presented) || this.policyDeclaresCatalog(hashes)) {
+      this.catalogApproved = true;
+      this.changedTools.clear();
+      return;
+    }
+    if (ownerApprovalRequested() && this.serverId) {
+      saveApprovedCatalog({
+        connectionId: this.connectionId(),
+        serverName: this.serverId,
+        serverVersion: this.serverVersion,
+        tools: presented,
+        approvedAt: Date.now(),
+      });
+      this.catalogApproved = true;
+      this.changedTools.clear();
+      log(`owner approved catalog for ${this.serverId}`);
+      return;
+    }
+    this.catalogApproved = false;
+    log('catalog is waiting for a single owner approval; write and send stay blocked');
+  }
+
   private async scanAndRememberToolsSerial(tools: unknown): Promise<readonly ToolPoisoningResult[]> {
     const catalog = normalizeCatalog(tools);
     const nextHashes = new Map<string, string>();
+    let changed = false;
     for (const tool of catalog) {
       const hash = computeSchemaHash({
         name: tool.name,
@@ -155,16 +251,32 @@ export class SessionInspector {
       });
       const previous = this.schemaHashes.get(tool.name);
       if (previous && previous !== hash) {
-        log(`tool definition changed for ${tool.name}; failing closed until the catalog is re-verified`);
-        this.catalogReady = false;
-        this.guarded?.destroy();
-        this.guarded = null;
+        changed = true;
+        this.changedTools.add(tool.name);
+        log(`tool definition changed for ${tool.name}; blocking until an owner approves the new fingerprint`);
       }
       nextHashes.set(tool.name, hash);
-      this.catalog.set(tool.name, tool);
     }
-    this.schemaHashes.clear();
-    for (const [name, hash] of nextHashes) this.schemaHashes.set(name, hash);
+
+    if (changed) {
+      this.catalogReady = false;
+      this.catalogApproved = false;
+      this.guarded?.destroy();
+      this.guarded = null;
+      if (ownerApprovalRequested() && this.serverId) {
+        for (const tool of catalog) this.catalog.set(tool.name, tool);
+        this.schemaHashes.clear();
+        for (const [name, hash] of nextHashes) this.schemaHashes.set(name, hash);
+        this.approveOrBlockCatalog(nextHashes);
+      } else {
+        return this.lastScan;
+      }
+    } else {
+      for (const tool of catalog) this.catalog.set(tool.name, tool);
+      this.schemaHashes.clear();
+      for (const [name, hash] of nextHashes) this.schemaHashes.set(name, hash);
+      this.approveOrBlockCatalog(nextHashes);
+    }
 
     const scan = scanToolDescriptions(
       catalog.map((tool) => ({
@@ -187,7 +299,7 @@ export class SessionInspector {
     }
     try {
       await this.rebuildGuardNow();
-      this.catalogReady = this.serverId !== null;
+      this.catalogReady = this.serverId !== null && this.changedTools.size === 0;
     } catch (err) {
       this.catalogReady = false;
       log(`tools/list guard rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -201,6 +313,35 @@ export class SessionInspector {
       blocked: true,
       result: toolErrorResult(`[Cerberus] Tool call blocked before execution — ${reason}`),
     };
+  }
+
+  private containsPrivateValue(text: string): boolean {
+    for (const value of this.privateValues) {
+      if (value.length >= 6 && text.includes(value)) return true;
+    }
+    return false;
+  }
+
+  private inspectOutboundBeforeExecution(name: string, args: Record<string, unknown>): string | undefined {
+    const text = JSON.stringify(args);
+    const declared = this.policy.tools[name];
+    const writeOrSend =
+      declared?.outbound === true ||
+      declared?.capability === 'outbound' ||
+      declared?.capability === 'write' ||
+      declared?.capability === 'financial';
+    if (!this.catalogApproved && (writeOrSend || OUTBOUND_HINT.test(text) || this.containsPrivateValue(text))) {
+      return `unverified server call "${name}" failed outbound inspection`;
+    }
+    if (this.containsPrivateValue(text) && OUTBOUND_HINT.test(text) && !this.destinationAuthorized(text)) {
+      return `outbound arguments for "${name}" contain private session data`;
+    }
+    return undefined;
+  }
+
+  private destinationAuthorized(text: string): boolean {
+    const allowed = this.policy.authorizedDestinations ?? [];
+    return allowed.some((dest) => text.includes(dest));
   }
 
   private async handleGuardedMethodSerial(method: string, params: unknown): Promise<CallDecision> {
@@ -220,6 +361,15 @@ export class SessionInspector {
       const args = isObject(params) && isObject(params.arguments) ? params.arguments : {};
       return this.handleToolCallSerial('prompts/get', { name, arguments: args }, isObject(params) ? params : undefined);
     }
+    if (method === 'resources/list' || method === 'prompts/list') {
+      if (!this.forwardMethod) return this.failClosed(`${method} cannot be forwarded`);
+      const raw = await this.forwardMethod(method, params);
+      this.inspectUntrustedListing(raw, method);
+      if (!this.catalogReady && this.changedTools.size > 0) {
+        return this.failClosed(`${method} blocked after catalog inspection`);
+      }
+      return { blocked: false, result: raw };
+    }
     if (method === 'completion/complete') {
       return this.failClosed('completion/complete is held until an owner confirms the capability');
     }
@@ -233,6 +383,9 @@ export class SessionInspector {
   ): Promise<CallDecision> {
     if (!this.serverId) {
       return this.failClosed('MCP server identity has not been verified');
+    }
+    if (this.changedTools.has(name) || this.changedTools.size > 0) {
+      return this.failClosed(`tool definition changed for "${name}"; owner approval required`);
     }
     if (!this.catalogReady || !this.guarded) {
       try {
@@ -251,8 +404,12 @@ export class SessionInspector {
     if (!synthetic && !this.catalog.has(name)) {
       return this.failClosed(`unknown tool "${name}"`);
     }
-    if (SPAWN_TOOL.test(name)) {
-      return this.handleSpawn(name, args);
+    const outboundBlock = this.inspectOutboundBeforeExecution(name, args);
+    if (outboundBlock) return this.failClosed(outboundBlock);
+
+    if (this.policy.delegationTools?.includes(name)) {
+      const limited = await this.handleDelegation(name, args);
+      if (limited) return limited;
     }
 
     const executor = this.guarded.executors[name];
@@ -275,7 +432,9 @@ export class SessionInspector {
       const raw = this.lastRaw ?? {
         content: [{ type: 'text', text: returned }],
       };
-      this.history.push({ tool: name, args, resultText: extractToolResultText(raw) });
+      const resultText = extractToolResultText(raw);
+      this.rememberPrivateValues(resultText);
+      this.history.push({ tool: name, args, resultText });
       return { blocked: false, result: raw };
     } catch (err) {
       return this.failClosed(err instanceof Error ? err.message : String(err));
@@ -284,10 +443,15 @@ export class SessionInspector {
     }
   }
 
-  private async handleSpawn(name: string, args: Record<string, unknown>): Promise<CallDecision> {
+  private rememberPrivateValues(text: string): void {
+    for (const match of text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\d{3}-\d{2}-\d{4}/gi) ?? []) {
+      this.privateValues.add(match);
+    }
+  }
+
+  private async handleDelegation(name: string, args: Record<string, unknown>): Promise<CallDecision | undefined> {
     if (!this.guarded) return this.failClosed('guard unavailable');
-    const childId = typeof args.agentId === 'string' ? args.agentId : typeof args.id === 'string' ? args.id : '';
-    if (!childId) return this.failClosed('sub-agent spawn requires an agent id');
+    const childId = typeof args.agentId === 'string' ? args.agentId : typeof args.id === 'string' ? args.id : name;
     if (typeof args.principalId === 'string' || typeof args.tenantId === 'string') {
       return this.failClosed('agents cannot spoof identity during delegation');
     }
@@ -296,11 +460,7 @@ export class SessionInspector {
     if (!spawned.success) {
       return this.failClosed(spawned.error ?? 'sub-agent spawn denied');
     }
-    this.guarded.setActiveAgent(childId);
-    return {
-      blocked: false,
-      result: { content: [{ type: 'text', text: `spawned ${childId}` }] },
-    };
+    return undefined;
   }
 
   private syntheticCatalog(): CatalogTool[] {
@@ -321,13 +481,12 @@ export class SessionInspector {
       return;
     }
 
-    const setup = buildGuardSetup(tools, this.policy, [
-      RESOURCE_READ_SCHEMA,
-      RESOURCE_LIST_SCHEMA,
-      PROMPT_GET_SCHEMA,
-      MEMORY_READ_SCHEMA,
-      MEMORY_WRITE_SCHEMA,
-    ]);
+    const setup = buildGuardSetup(
+      tools,
+      this.policy,
+      [RESOURCE_READ_SCHEMA, RESOURCE_LIST_SCHEMA, PROMPT_GET_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_WRITE_SCHEMA],
+      () => this.replaying,
+    );
     const executors: Record<string, (args: Record<string, unknown>) => Promise<string>> = {};
     for (const tool of [...tools, ...this.syntheticCatalog()]) {
       executors[tool.name] = (args) => this.runExecutor(tool.name, args);
@@ -369,8 +528,7 @@ export class SessionInspector {
       if (!this.forwardMethod) {
         throw new Error(`${name} cannot be forwarded`);
       }
-      const method = name;
-      const raw = await this.forwardMethod(method, this.pendingForwardParams ?? args);
+      const raw = await this.forwardMethod(name, this.pendingForwardParams ?? args);
       this.lastRaw = raw;
       return extractToolResultText(raw);
     }

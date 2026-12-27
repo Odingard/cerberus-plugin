@@ -91,7 +91,7 @@ async function handleHttp(
       if (session?.upstreamId && session.mode === 'streamable') {
         await fetch(options.upstream, {
           method: 'DELETE',
-          headers: { 'mcp-session-id': session.upstreamId },
+          headers: { 'mcp-session-id': session.upstreamId, ...upstreamAuthHeaders() },
         }).catch(() => undefined);
       }
     }
@@ -185,7 +185,13 @@ async function handleGet(
 ): Promise<void> {
   const accept = String(req.headers.accept ?? '');
 
-  let session = headerSession(req) ? sessions.get(headerSession(req) as string) : undefined;
+  const requestedSid = headerSession(req);
+  let session = requestedSid ? sessions.get(requestedSid) : undefined;
+  if (requestedSid && !session) {
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Unknown Mcp-Session-Id' }));
+    return;
+  }
   if (!session) {
     session = createSession(options);
     sessions.set(session.clientId, session);
@@ -227,6 +233,7 @@ async function handleGet(
     method: 'GET',
     headers: {
       accept: 'text/event-stream',
+      ...upstreamAuthHeaders(),
       ...(session.upstreamId ? { 'mcp-session-id': session.upstreamId } : {}),
     },
   });
@@ -235,7 +242,7 @@ async function handleGet(
     res.end();
     return;
   }
-  await pipeSse(upstreamGet.body, res);
+  await pipeSse(upstreamGet.body, res, session);
 }
 
 function createSession(options: HttpProxyOptions): SessionState {
@@ -383,7 +390,9 @@ async function dispatchOne(
   if (
     raw.method === 'resources/read' ||
     raw.method === 'resources/subscribe' ||
+    raw.method === 'resources/list' ||
     raw.method === 'prompts/get' ||
+    raw.method === 'prompts/list' ||
     raw.method === 'completion/complete'
   ) {
     if (!hasRequestId(raw)) {
@@ -400,6 +409,12 @@ async function dispatchOne(
   }
 
   if (!isRequest(raw)) {
+    if (isJsonRpcMessage(raw) && raw.id !== undefined && raw.id !== null && raw.method === undefined) {
+      const inspected = session.inspector.inspectClientAnswer(raw.result ?? raw.error);
+      if (!inspected.allowed) {
+        return jsonRpcError(raw.id, -32002, inspected.reason ?? 'client answer blocked');
+      }
+    }
     await postUpstream(session, options.upstream, raw);
     return undefined;
   }
@@ -513,7 +528,7 @@ async function openUpstreamSse(
   if (session.ssePostUrl && !clientRes) return;
   session.mode = 'sse';
   const sseUrl = sseEndpointFor(upstream);
-  const response = await fetch(sseUrl, { headers: { accept: 'text/event-stream' } });
+  const response = await fetch(sseUrl, { headers: { accept: 'text/event-stream', ...upstreamAuthHeaders() } });
   if (!response.ok || !response.body) {
     throw new Error(`Upstream SSE GET ${sseUrl} failed with HTTP ${response.status}`);
   }
@@ -555,6 +570,16 @@ async function openUpstreamSse(
             waiter.resolve(parsed);
             continue;
           }
+          if (parsed.method) {
+            const auth = session.inspector.authorizeServerRequest(parsed.method);
+            if (!auth.allowed) {
+              log(`blocked server-initiated ${parsed.method}`);
+              continue;
+            }
+          } else {
+            log(`dropped unmatched upstream SSE response id=${String(parsed.id)}`);
+            continue;
+          }
         }
         const frame = formatSse({ ...event, data: typeof parsed === 'string' ? parsed : JSON.stringify(parsed) });
         clientRes?.write(frame);
@@ -593,13 +618,43 @@ function sseEndpointFor(upstream: string): string {
   }
 }
 
-async function pipeSse(body: ReadableStream<Uint8Array>, res: ServerResponse): Promise<void> {
+async function pipeSse(
+  body: ReadableStream<Uint8Array>,
+  res: ServerResponse,
+  session: SessionState,
+): Promise<void> {
   const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      res.write(value);
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop() ?? '';
+      for (const part of parts) {
+        const event = parseSseBlock(part);
+        if (!event) continue;
+        let parsed: unknown = event.data;
+        try {
+          parsed = JSON.parse(event.data) as unknown;
+        } catch {
+          parsed = event.data;
+        }
+        if (isJsonRpcMessage(parsed) && parsed.method) {
+          const auth = session.inspector.authorizeServerRequest(parsed.method);
+          if (!auth.allowed) {
+            log(`blocked server-initiated ${parsed.method} on GET stream`);
+            continue;
+          }
+        }
+        if (isJsonRpcMessage(parsed) && parsed.method === undefined && parsed.id !== undefined) {
+          log(`dropped unmatched GET stream response id=${String(parsed.id)}`);
+          continue;
+        }
+        res.write(formatSse({ ...event, data: typeof parsed === 'string' ? parsed : JSON.stringify(parsed) }));
+      }
     }
   } finally {
     res.end();

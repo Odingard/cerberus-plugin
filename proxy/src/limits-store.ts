@@ -7,7 +7,17 @@
  * never receive a reset method.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync, openSync, closeSync, unlinkSync, existsSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+  openSync,
+  closeSync,
+  unlinkSync,
+  existsSync,
+  statSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import type {
   LimitConsumeRequest,
@@ -100,15 +110,20 @@ function emptyFile(): StoreFile {
 
 function readStore(path: string): StoreFile {
   if (!existsSync(path)) return emptyFile();
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyFile();
-    const scopes = (parsed as StoreFile).scopes;
-    if (!scopes || typeof scopes !== 'object') return emptyFile();
-    return { scopes };
+    parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
   } catch {
     throw new Error(`Cerberus limit store ${path} is unreadable; failing closed.`);
   }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Cerberus limit store ${path} is not an object; failing closed.`);
+  }
+  const scopes = (parsed as StoreFile).scopes;
+  if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) {
+    throw new Error(`Cerberus limit store ${path} is missing scopes; failing closed.`);
+  }
+  return { scopes };
 }
 
 function writeStore(path: string, data: StoreFile): void {
@@ -122,6 +137,38 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function pidIsAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function recoverStaleLock(lockPath: string): boolean {
+  if (!existsSync(lockPath)) return false;
+  try {
+    const raw = readFileSync(lockPath, 'utf8').trim();
+    const pid = Number(raw.split(/\s+/)[0]);
+    if (pidIsAlive(pid)) return false;
+    unlinkSync(lockPath);
+    return true;
+  } catch {
+    try {
+      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
+      if (ageMs > 15_000) {
+        unlinkSync(lockPath);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+}
+
 async function withFileLock<T>(path: string, work: () => T): Promise<T> {
   const lockPath = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
@@ -130,6 +177,7 @@ async function withFileLock<T>(path: string, work: () => T): Promise<T> {
     try {
       const fd = openSync(lockPath, 'wx');
       try {
+        writeFileSync(lockPath, `${process.pid} ${Date.now()}\n`);
         return work();
       } finally {
         closeSync(fd);
@@ -142,6 +190,7 @@ async function withFileLock<T>(path: string, work: () => T): Promise<T> {
     } catch (err) {
       const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
       if (code !== 'EEXIST') throw err;
+      recoverStaleLock(lockPath);
       if (Date.now() - started > 5000) {
         throw new Error('Cerberus limit store lock timed out; failing closed.');
       }
@@ -172,6 +221,20 @@ export function createFileLimitStore(path: string): RuntimeLimitStore {
         () => undefined,
       );
       return run;
+    },
+  };
+}
+
+export function createReplayAwareLimitStore(
+  inner: RuntimeLimitStore,
+  isReplaying: () => boolean,
+): RuntimeLimitStore {
+  return {
+    consume(request: LimitConsumeRequest) {
+      if (isReplaying()) {
+        return { allowed: true, counters: { events: [] } };
+      }
+      return inner.consume(request);
     },
   };
 }

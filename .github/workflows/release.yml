@@ -59,6 +59,7 @@ jobs:
           else
             npm install --no-package-lock
           fi
+          npm install --no-package-lock --no-save esbuild@0.28.2
           npm run typecheck
           npm test
           npm run pack:check
@@ -67,9 +68,10 @@ jobs:
         env:
           CERBERUS_CORE_DIR: /tmp/cerberus-core
         run: |
-          if [ "${{ steps.core.outputs.source }}" = "commit" ]; then
-            node scripts/build-bundle.mjs
+          if [ ! -x proxy/node_modules/.bin/esbuild ]; then
+            npm install --prefix proxy --no-package-lock --no-save esbuild@0.28.2
           fi
+          node scripts/build-bundle.mjs
           node scripts/pack-mcpb.mjs
       - name: Upload pack artifacts
         uses: actions/upload-artifact@v4

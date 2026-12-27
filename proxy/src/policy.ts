@@ -29,7 +29,8 @@ import type {
   UnknownToolPolicy,
 } from '@cerberus-ai/core';
 import { isObject } from './jsonrpc.js';
-import { createFileLimitStore } from './limits-store.js';
+import { createFileLimitStore, createReplayAwareLimitStore } from './limits-store.js';
+import { connectionIdFromEnv } from './catalog-store.js';
 import { inferOrDeclaredClass, schemaFromInput } from './schema.js';
 import { log } from './log.js';
 
@@ -55,6 +56,9 @@ export interface McpProxyPolicy {
   limitStorePath: string;
   confirmInferredCapabilities: boolean;
   holdHighImpact: boolean;
+  connectionId: string;
+  allowServerRequests: string[];
+  delegationTools: string[];
   sourcePath: string | null;
 }
 
@@ -92,8 +96,11 @@ const DEFAULT_POLICY: McpProxyPolicy = {
   principalId: 'mcp-proxy-runtime',
   limits: {},
   limitStorePath: defaultLimitStorePath(),
-  confirmInferredCapabilities: true,
+  confirmInferredCapabilities: false,
   holdHighImpact: true,
+  connectionId: 'default-connection',
+  allowServerRequests: [],
+  delegationTools: [],
   sourcePath: null,
 };
 
@@ -116,7 +123,15 @@ export function resolvePolicyPath(explicit?: string): string | null {
 
 export function loadPolicy(explicit?: string): McpProxyPolicy {
   const path = resolvePolicyPath(explicit);
-  if (!path) return { ...DEFAULT_POLICY, tools: {}, limits: {}, limitStorePath: defaultLimitStorePath() };
+  if (!path) {
+    return {
+      ...DEFAULT_POLICY,
+      tools: {},
+      limits: {},
+      limitStorePath: defaultLimitStorePath(),
+      connectionId: connectionIdFromEnv(),
+    };
+  }
   const raw = readFileSync(path, 'utf8');
   const parsed: unknown = path.endsWith('.json') ? JSON.parse(raw) : parseYaml(raw);
   if (!isObject(parsed)) {
@@ -247,8 +262,14 @@ function normalizePolicy(raw: Record<string, unknown>, path: string): McpProxyPo
     limits,
     limitStorePath:
       typeof raw.limitStorePath === 'string' ? resolve(raw.limitStorePath) : defaultLimitStorePath(),
-    confirmInferredCapabilities: raw.confirmInferredCapabilities !== false,
+    confirmInferredCapabilities: raw.confirmInferredCapabilities === true,
     holdHighImpact: raw.holdHighImpact !== false,
+    connectionId:
+      typeof raw.connectionId === 'string' && raw.connectionId.length > 0
+        ? raw.connectionId
+        : connectionIdFromEnv(),
+    allowServerRequests: Array.isArray(raw.allowServerRequests) ? raw.allowServerRequests.map(String) : [],
+    delegationTools: Array.isArray(raw.delegationTools) ? raw.delegationTools.map(String) : [],
     sourcePath: path,
   };
 }
@@ -273,16 +294,27 @@ export function hostIdentity(policy: McpProxyPolicy): IdentityConfig {
   };
 }
 
-export function sharedLimitStore(policy: McpProxyPolicy): RuntimeLimitStore {
+export function sharedLimitStore(policy: McpProxyPolicy, isReplaying?: () => boolean): RuntimeLimitStore {
   const path = policy.limitStorePath || defaultLimitStorePath();
   mkdirSync(dirname(path), { recursive: true });
-  return createFileLimitStore(path);
+  const store = createFileLimitStore(path);
+  return isReplaying ? createReplayAwareLimitStore(store, isReplaying) : store;
 }
+
+const WRITE_OR_SEND: ReadonlySet<ToolCapabilityClass> = new Set([
+  'write',
+  'outbound',
+  'execute-code',
+  'identity',
+  'permission',
+  'financial',
+]);
 
 export function buildGuardSetup(
   catalog: readonly CatalogTool[],
   policy: McpProxyPolicy,
   extraSchemas: readonly ToolPolicySchema[] = [],
+  isReplaying?: () => boolean,
 ): GuardSetup {
   const trust = new Map<string, 'trusted' | 'untrusted'>();
   const outbound = new Set<string>();
@@ -303,13 +335,14 @@ export function buildGuardSetup(
       tool.name,
       [...outbound],
       declared?.capability ?? (declared?.outbound ? 'outbound' : undefined),
-      tool.description,
     );
     if (declared?.capability || declared?.outbound || declared?.trustLevel) {
       confirmed[tool.name] =
         declared.capability ??
         (declared.outbound ? 'outbound' : declared.trustLevel === 'trusted' ? 'read-private' : 'read-untrusted');
-    } else if (policy.confirmInferredCapabilities !== false && inferred !== 'unclassified') {
+    } else if (inferred !== 'unclassified' && !WRITE_OR_SEND.has(inferred)) {
+      // Name inference may suggest a read class. Write and send stay
+      // unclassified until an owner declares or approves them.
       confirmed[tool.name] = inferred;
     }
 
@@ -382,7 +415,7 @@ export function buildGuardSetup(
       toolSchemas,
       holdHighImpact: policy.holdHighImpact !== false,
       limits: { ...DEFAULT_RUNTIME_LIMITS, ...policy.limits },
-      limitStore: sharedLimitStore(policy),
+      limitStore: sharedLimitStore(policy, isReplaying),
     },
     ...(policy.authorizedDestinations ? { authorizedDestinations: policy.authorizedDestinations } : {}),
   };
