@@ -43,6 +43,7 @@ jobs:
         working-directory: proxy
         run: |
           CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+          npm install --no-package-lock --no-save esbuild@0.28.2
           npm run typecheck
           npm test
           npm run pack:check
