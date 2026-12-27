@@ -32,23 +32,47 @@ jobs:
           PUBLISH_INPUT: ${{ inputs.publish }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: node scripts/proxy-release-gate.mjs
-      - name: Install published @cerberus-ai/core for proxy verification
+      - name: Resolve @cerberus-ai/core for pack verification
+        id: core
         run: |
           core_version=$(node -p "require('./proxy/package.json').dependencies['@cerberus-ai/core']")
-          published=$(npm view "@cerberus-ai/core@${core_version}" version)
-          if [ "$published" != "$core_version" ]; then
-            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
-            exit 1
+          published=$(npm view "@cerberus-ai/core@${core_version}" version || true)
+          if [ "$published" = "$core_version" ]; then
+            echo "source=npm" >> "$GITHUB_OUTPUT"
+            echo "@cerberus-ai/core ${core_version} is published"
+          else
+            echo "source=commit" >> "$GITHUB_OUTPUT"
+            echo "@cerberus-ai/core ${core_version} is not published; packing against commit 04f60e00e25f2d3a6337f952f42c73b3896f14ee"
+            git clone https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
+            cd /tmp/cerberus-core
+            git checkout 04f60e00e25f2d3a6337f952f42c73b3896f14ee
+            npm ci
+            npm run build
           fi
       - name: Test and pack the MCP proxy
         working-directory: proxy
+        env:
+          CERBERUS_CORE_DIR: /tmp/cerberus-core
         run: |
-          npm install --no-package-lock
+          if [ "${{ steps.core.outputs.source }}" = "commit" ]; then
+            node scripts/install-ci-deps.mjs
+          else
+            npm install --no-package-lock
+          fi
+          npm install --no-package-lock --no-save esbuild@0.28.2
+          npm run typecheck
           npm test
           npm run pack:check
           npm pack
       - name: Pack the plugin MCPB
-        run: node scripts/pack-mcpb.mjs
+        env:
+          CERBERUS_CORE_DIR: /tmp/cerberus-core
+        run: |
+          if [ ! -x proxy/node_modules/.bin/esbuild ]; then
+            npm install --prefix proxy --no-package-lock --no-save esbuild@0.28.2
+          fi
+          node scripts/build-bundle.mjs
+          node scripts/pack-mcpb.mjs
       - name: Upload pack artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -61,13 +85,21 @@ jobs:
         working-directory: proxy
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          core_version=$(node -p "require('./package.json').dependencies['@cerberus-ai/core']")
-          published=$(npm view "@cerberus-ai/core@${core_version}" version)
-          if [ "$published" != "$core_version" ]; then
-            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
+          if [ -z "${NPM_TOKEN}" ]; then
+            echo "NPM_TOKEN is not set. Refusing to publish @cerberus-ai/mcp-proxy."
+            echo "Add a repository secret named NPM_TOKEN with npm publish rights, then re-run."
             exit 1
           fi
+          core_version=$(node -p "require('./package.json').dependencies['@cerberus-ai/core']")
+          published=$(npm view "@cerberus-ai/core@${core_version}" version || true)
+          if [ "$published" != "$core_version" ]; then
+            echo "@cerberus-ai/core ${core_version} must be published before @cerberus-ai/mcp-proxy"
+            echo "Until then, keep testing against cerberus-core commit 04f60e00e25f2d3a6337f952f42c73b3896f14ee."
+            exit 1
+          fi
+          printf '%s\n' "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
           npm publish --access public
       - name: Attach proxy tarball to the matching GitHub release
         if: github.event_name == 'release' && steps.gate.outputs.publish == 'true'

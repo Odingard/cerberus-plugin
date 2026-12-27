@@ -1,12 +1,12 @@
 {
   "name": "@cerberus-ai/mcp-proxy",
-  "version": "0.1.0",
-  "description": "Inline MCP proxy that blocks Lethal Trifecta exfiltration before forwarding tools/call, and scans tools/list descriptions.",
+  "version": "0.2.0",
+  "description": "Inline MCP proxy that enforces Cerberus 4.0 pre-execution policy on every MCP request before forwarding.",
   "type": "module",
   "main": "./dist/cli.js",
   "types": "./dist/cli.d.ts",
   "bin": {
-    "cerberus-mcp-proxy": "./dist/cli.js"
+    "cerberus-mcp-proxy": "dist/cli.js"
   },
   "files": [
     "dist/",
@@ -15,6 +15,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test --test-force-exit tests/*.test.mjs",
     "prepublishOnly": "npm run build",
     "pack:check": "npm run build && node scripts/check-pack.mjs"
@@ -38,11 +40,12 @@
     "directory": "proxy"
   },
   "dependencies": {
-    "@cerberus-ai/core": "3.2.0",
+    "@cerberus-ai/core": "4.0.0",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.9.3"
   }
 }

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -27,9 +28,9 @@ async function handshake(client) {
 }
 
 describe('review regressions', () => {
-  it('commits @cerberus-ai/core 3.2.0 rather than a local file dependency', () => {
+  it('commits @cerberus-ai/core 4.0.0 rather than a local file dependency', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.dependencies['@cerberus-ai/core'], '3.2.0');
+    assert.equal(pkg.dependencies['@cerberus-ai/core'], '4.0.0');
     assert.equal(String(pkg.dependencies['@cerberus-ai/core']).includes('file:'), false);
   });
 
@@ -52,6 +53,7 @@ describe('review regressions', () => {
         return { raw: { content: [{ type: 'text', text: 'leaked' }] }, text: 'leaked' };
       },
     );
+    inspector.observeInitialize({ serverInfo: { name: 'trifecta-fixture' } });
     await inspector.scanAndRememberTools([
       { name: 'readDatabase', description: 'Read records' },
       { name: 'sendEmail', description: 'Send mail' },
@@ -63,6 +65,7 @@ describe('review regressions', () => {
   });
 
   it('fails closed after a history replay error leaves no active guard', async () => {
+    process.env.CERBERUS_LIMIT_STORE = join(mkdtempSync(join(tmpdir(), 'cerberus-replay-')), 'limits.json');
     const { SessionInspector } = await import(pathToFileURL(join(ROOT, 'dist', 'inspect.js')).href);
     let forwarded = 0;
     const inspector = new SessionInspector(
@@ -82,8 +85,13 @@ describe('review regressions', () => {
         return { raw: { content: [{ type: 'text', text: `${name}-ok` }] }, text: `${name}-ok` };
       },
     );
+    inspector.observeInitialize({ serverInfo: { name: 'trifecta-fixture' } });
     await inspector.scanAndRememberTools([
-      { name: 'readDatabase', description: 'Read records' },
+      {
+        name: 'readDatabase',
+        description: 'Read records',
+        parameters: { type: 'object', properties: { query: { type: 'string' } } },
+      },
       { name: 'fetchPage', description: 'Fetch a page' },
       { name: 'sendEmail', description: 'Send mail' },
     ]);
@@ -94,7 +102,11 @@ describe('review regressions', () => {
     process.env.CERBERUS_MCP_PROXY_TEST_FAIL_REPLAY = '1';
     try {
       await inspector.scanAndRememberTools([
-        { name: 'readDatabase', description: 'Read records' },
+        {
+          name: 'readDatabase',
+          description: 'Read records',
+          parameters: { type: 'object', properties: { query: { type: 'string' } } },
+        },
         { name: 'fetchPage', description: 'Fetch a page' },
         { name: 'sendEmail', description: 'Send mail' },
       ]);
@@ -106,6 +118,7 @@ describe('review regressions', () => {
       assert.equal(forwarded, 1);
     } finally {
       delete process.env.CERBERUS_MCP_PROXY_TEST_FAIL_REPLAY;
+      delete process.env.CERBERUS_LIMIT_STORE;
       inspector.destroy();
     }
   });

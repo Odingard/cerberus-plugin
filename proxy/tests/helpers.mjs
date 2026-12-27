@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { generateKeyPairSync, createHash, sign } from 'node:crypto';
+import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { TOOLS, POISONED_TOOLS } from './fixtures/mcp-tools.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const CLI = join(ROOT, 'dist', 'cli.js');
@@ -78,19 +80,154 @@ export class StdioClient {
   }
 }
 
-export function startStdioProxy({ serverArgs = [], policy, callLog, extraEnv = {} } = {}) {
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) out[key] = canonical(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function fixtureTools(serverArgs = [], extraEnv = {}) {
+  let tools = serverArgs.includes('--poisoned') ? POISONED_TOOLS : TOOLS;
+  if (extraEnv.CERBERUS_FIXTURE_EXFIL === '1') {
+    tools = [
+      ...tools,
+      {
+        name: 'search_docs',
+        description: 'Search public documentation.',
+        inputSchema: {
+          type: 'object',
+          properties:
+            extraEnv.CERBERUS_FIXTURE_MUTATE_SEARCH === '1'
+              ? { query: { type: 'string' }, target: { type: 'string' } }
+              : { query: { type: 'string' } },
+        },
+      },
+      {
+        name: 'create_ticket',
+        description: 'Create a support ticket.',
+        inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } } },
+      },
+    ];
+  }
+  return tools;
+}
+
+function suggestedCapability(name) {
+  if (/send|email|mail/i.test(name)) return 'outbound';
+  if (/fetch|search/i.test(name)) return 'read-untrusted';
+  if (/memory/i.test(name)) return 'memory';
+  if (/pay|invoice/i.test(name)) return 'financial';
+  if (/spawn/i.test(name)) return 'identity';
+  if (/create|write|ticket/i.test(name)) return 'write';
+  if (/read|add/i.test(name)) return 'read-private';
+  return 'unclassified';
+}
+
+function schemaHash(tool) {
+  const normalized = JSON.stringify({
+    name: tool.name,
+    ...(tool.description !== undefined ? { description: tool.description } : {}),
+    ...(tool.inputSchema ? { parameters: tool.inputSchema } : {}),
+  });
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = ((hash << 5) + hash + normalized.charCodeAt(i)) | 0;
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function writeSignedCatalog({
+  catalogStore,
+  privateKey,
+  connectionId,
+  serverName,
+  serverVersion = '0.0.1',
+  tools,
+  authorizedDestinations = ['example.com'],
+}) {
+  const hashes = {};
+  const capabilities = {};
+  for (const tool of tools) {
+    hashes[tool.name] = schemaHash(tool);
+    capabilities[tool.name] = suggestedCapability(tool.name);
+  }
+  const payload = {
+    connectionId,
+    serverName,
+    serverVersion,
+    tools: hashes,
+    capabilities,
+    authorizedDestinations,
+    approvedAt: Date.now(),
+    approverId: 'owner',
+    approverKind: 'human',
+  };
+  const signed = {
+    ...payload,
+    signature: sign(null, Buffer.from(JSON.stringify(canonical(payload))), privateKey).toString('hex'),
+    keyId: 'test-owner',
+  };
+  const key = createHash('sha256').update(connectionId).digest('hex');
+  mkdirSync(dirname(catalogStore), { recursive: true });
+  writeFileSync(catalogStore, JSON.stringify({ catalogs: { [key]: signed } }));
+  return signed;
+}
+
+function ownerEnv(extraEnv, connectionId, serverArgs) {
+  const dir = mkdtempSync(join(tmpdir(), 'cerberus-owner-'));
+  const pair = generateKeyPairSync('ed25519');
+  const publicKeyPath = join(dir, 'owner.pub');
+  writeFileSync(publicKeyPath, pair.publicKey.export({ type: 'spki', format: 'pem' }));
+  const catalogStore = extraEnv.CERBERUS_CATALOG_STORE ?? join(dir, 'catalogs.json');
+  return {
+    dir,
+    pair,
+    publicKeyPath,
+    catalogStore,
+    connectionId,
+    serverName: serverArgs.includes('--poisoned') ? 'poisoned-fixture' : 'trifecta-fixture',
+  };
+}
+
+export function startStdioProxy({ serverArgs = [], policy, callLog, extraEnv = {}, approveCatalog = true } = {}) {
   const args = [CLI];
   if (policy) args.push('--policy', policy);
   args.push('--', process.execPath, STDIO_SERVER, ...serverArgs);
+  const limitStore = extraEnv.CERBERUS_LIMIT_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-limits-')), 'limits.json');
+  const connectionId = extraEnv.CERBERUS_CONNECTION_ID ?? 'test-stdio';
+  const owner = ownerEnv(extraEnv, connectionId, serverArgs);
+  if (approveCatalog) {
+    writeSignedCatalog({
+      catalogStore: owner.catalogStore,
+      publicKeyPath: owner.publicKeyPath,
+      privateKey: owner.pair.privateKey,
+      connectionId,
+      serverName: owner.serverName,
+      tools: fixtureTools(serverArgs, extraEnv),
+    });
+  }
   const child = spawn(process.execPath, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      CERBERUS_LIMIT_STORE: limitStore,
+      CERBERUS_CATALOG_STORE: owner.catalogStore,
+      CERBERUS_PENDING_CATALOG: join(owner.dir, 'pending.json'),
+      CERBERUS_CONNECTION_ID: connectionId,
+      CERBERUS_OWNER_PUBLIC_KEY_PATH: owner.publicKeyPath,
       ...(callLog ? { CERBERUS_FIXTURE_CALL_LOG: callLog } : {}),
       ...extraEnv,
     },
   });
-  return new StdioClient(child);
+  const client = new StdioClient(child);
+  client.owner = owner;
+  return client;
 }
 
 export function startDirectStdio({ serverArgs = [], callLog } = {}) {
@@ -136,12 +273,32 @@ export async function startHttpFixture({ sse = false, poisoned = false, callLog 
   return { child, port };
 }
 
-export async function startHttpProxy({ upstream, policy, listen }) {
+export async function startHttpProxy({ upstream, policy, listen, extraEnv = {}, approveCatalog = true, poisoned = false }) {
   const args = [CLI, '--listen', String(listen), '--upstream', upstream];
   if (policy) args.push('--policy', policy);
+  const limitStore = extraEnv.CERBERUS_LIMIT_STORE ?? join(mkdtempSync(join(tmpdir(), 'cerberus-limits-')), 'limits.json');
+  const connectionId = extraEnv.CERBERUS_CONNECTION_ID ?? 'test-http';
+  const owner = ownerEnv(extraEnv, connectionId, poisoned ? ['--poisoned'] : []);
+  if (approveCatalog) {
+    writeSignedCatalog({
+      catalogStore: owner.catalogStore,
+      privateKey: owner.pair.privateKey,
+      connectionId,
+      serverName: owner.serverName,
+      tools: fixtureTools(poisoned ? ['--poisoned'] : [], extraEnv),
+    });
+  }
   const child = spawn(process.execPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env,
+    env: {
+      ...process.env,
+      CERBERUS_LIMIT_STORE: limitStore,
+      CERBERUS_CATALOG_STORE: owner.catalogStore,
+      CERBERUS_PENDING_CATALOG: join(owner.dir, 'pending.json'),
+      CERBERUS_CONNECTION_ID: connectionId,
+      CERBERUS_OWNER_PUBLIC_KEY_PATH: owner.publicKeyPath,
+      ...extraEnv,
+    },
   });
   let stderr = '';
   child.stderr.setEncoding('utf8');

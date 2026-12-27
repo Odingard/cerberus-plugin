@@ -1,17 +1,32 @@
 # Optional Cerberus MCP proxy policy.
-# Without this file, unlabeled non-outbound tools follow @cerberus-ai/core 3.2.0
-# defaults (unknownToolPolicy: untrusted). Name heuristics still label obvious
-# data sources, untrusted fetches, and outbound channels so L1/L3 can fire.
+# Without this file, verified MCP tools with a recognized capability class
+# are confirmed from name inference. Unclassified tools are held.
+# protect is the default preset. Limits persist in ~/.cerberus/mcp-proxy-limits.json
+# unless CERBERUS_LIMIT_STORE or limitStorePath is set.
 
 alertMode: interrupt
 threshold: 3
 unknownToolPolicy: untrusted
+expectedServerId: example-mcp-server
 authorizedDestinations:
   - example.com
+identity:
+  tenantId: default
+  principalId: mcp-proxy-runtime
+limits:
+  maxCallsPerMinute: 120
+  maxCalls: 1000
+  maxSpend: 500
+  maxFinancialTransactions: 25
+  maxSubAgents: 8
+  maxDelegationDepth: 3
 tools:
   readDatabase:
     trustLevel: trusted
+    capability: read-private
   fetchPage:
     trustLevel: untrusted
+    capability: read-untrusted
   sendEmail:
     outbound: true
+    capability: outbound

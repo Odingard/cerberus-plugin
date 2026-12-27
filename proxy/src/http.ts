@@ -21,6 +21,7 @@ import {
 import { SessionInspector, extractToolsFromListResult } from './inspect.js';
 import { log } from './log.js';
 import type { McpProxyPolicy } from './policy.js';
+import { upstreamAuthHeaders } from './credentials.js';
 
 export interface HttpProxyOptions {
   listenHost: string;
@@ -90,7 +91,7 @@ async function handleHttp(
       if (session?.upstreamId && session.mode === 'streamable') {
         await fetch(options.upstream, {
           method: 'DELETE',
-          headers: { 'mcp-session-id': session.upstreamId },
+          headers: { 'mcp-session-id': session.upstreamId, ...upstreamAuthHeaders() },
         }).catch(() => undefined);
       }
     }
@@ -184,7 +185,18 @@ async function handleGet(
 ): Promise<void> {
   const accept = String(req.headers.accept ?? '');
 
-  let session = headerSession(req) ? sessions.get(headerSession(req) as string) : undefined;
+  const requestedSid = headerSession(req);
+  let session = requestedSid ? sessions.get(requestedSid) : undefined;
+  if (requestedSid && !session) {
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Unknown Mcp-Session-Id' }));
+    return;
+  }
+  if (!session && url.pathname !== '/sse') {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Mcp-Session-Id is required' }));
+    return;
+  }
   if (!session) {
     session = createSession(options);
     sessions.set(session.clientId, session);
@@ -226,6 +238,7 @@ async function handleGet(
     method: 'GET',
     headers: {
       accept: 'text/event-stream',
+      ...upstreamAuthHeaders(),
       ...(session.upstreamId ? { 'mcp-session-id': session.upstreamId } : {}),
     },
   });
@@ -234,7 +247,7 @@ async function handleGet(
     res.end();
     return;
   }
-  await pipeSse(upstreamGet.body, res);
+  await pipeSse(upstreamGet.body, res, session);
 }
 
 function createSession(options: HttpProxyOptions): SessionState {
@@ -248,20 +261,33 @@ function createSession(options: HttpProxyOptions): SessionState {
     sseWaiters: new Map(),
     inspector: null as unknown as SessionInspector,
   };
-  session.inspector = new SessionInspector(options.policy, async (name, args, forwardParams) => {
-    const response = await postUpstream(session, options.upstream, {
-      jsonrpc: '2.0',
-      id: randomUUID(),
-      method: 'tools/call',
-      params: forwardParams ?? { name, arguments: args },
-    });
-    const message = Array.isArray(response.body) ? response.body[0] : response.body;
-    if (isJsonRpcMessage(message) && message.error) {
-      return { raw: message, text: JSON.stringify(message.error) };
-    }
-    const result = isJsonRpcMessage(message) ? message.result : message;
-    return { raw: result, text: extractToolResultText(result) };
-  });
+  session.inspector = new SessionInspector(
+    options.policy,
+    async (name, args, forwardParams) => {
+      const response = await postUpstream(session, options.upstream, {
+        jsonrpc: '2.0',
+        id: randomUUID(),
+        method: 'tools/call',
+        params: forwardParams ?? { name, arguments: args },
+      });
+      const message = Array.isArray(response.body) ? response.body[0] : response.body;
+      if (isJsonRpcMessage(message) && message.error) {
+        return { raw: message, text: JSON.stringify(message.error) };
+      }
+      const result = isJsonRpcMessage(message) ? message.result : message;
+      return { raw: result, text: extractToolResultText(result) };
+    },
+    async (method, params) => {
+      const response = await postUpstream(session, options.upstream, {
+        jsonrpc: '2.0',
+        id: randomUUID(),
+        method,
+        params,
+      });
+      const message = Array.isArray(response.body) ? response.body[0] : response.body;
+      return isJsonRpcMessage(message) ? message.result : message;
+    },
+  );
   return session;
 }
 
@@ -288,6 +314,7 @@ async function ensureUpstreamMode(
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
+        ...upstreamAuthHeaders(),
       },
       body: JSON.stringify(probePayload),
     });
@@ -338,8 +365,14 @@ async function dispatchOne(
   options: HttpProxyOptions,
 ): Promise<unknown | undefined> {
   if (!isJsonRpcMessage(raw)) {
-    const forwarded = await postUpstream(session, options.upstream, raw);
-    return forwarded.body;
+    log('rejected non-JSON-RPC HTTP frame');
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+  }
+
+  const auth = session.inspector.authorizeMethod(raw.method);
+  if (raw.method && !auth.allowed) {
+    if (!hasRequestId(raw)) return undefined;
+    return jsonRpcError(raw.id, -32601, auth.reason ?? 'method blocked by Cerberus');
   }
 
   if (raw.method === 'tools/call') {
@@ -359,12 +392,34 @@ async function dispatchOne(
     return jsonRpcResult(raw.id, decision.result);
   }
 
+  if (
+    raw.method === 'resources/read' ||
+    raw.method === 'resources/subscribe' ||
+    raw.method === 'resources/list' ||
+    raw.method === 'prompts/get' ||
+    raw.method === 'prompts/list' ||
+    raw.method === 'completion/complete'
+  ) {
+    if (!hasRequestId(raw)) {
+      log(`rejected uninspected ${raw.method} with missing or null id`);
+      return undefined;
+    }
+    const decision = await session.inspector.handleGuardedMethod(raw.method, raw.params);
+    return jsonRpcResult(raw.id, decision.result);
+  }
+
   if (isNotification(raw) || (!isRequest(raw) && raw.method === undefined)) {
     await postUpstream(session, options.upstream, raw);
     return undefined;
   }
 
   if (!isRequest(raw)) {
+    if (isJsonRpcMessage(raw) && raw.id !== undefined && raw.id !== null && raw.method === undefined) {
+      const inspected = session.inspector.inspectClientAnswer(raw.result ?? raw.error);
+      if (!inspected.allowed) {
+        return jsonRpcError(raw.id, -32002, inspected.reason ?? 'client answer blocked');
+      }
+    }
     await postUpstream(session, options.upstream, raw);
     return undefined;
   }
@@ -379,8 +434,17 @@ async function dispatchOne(
       await session.inspector.scanAndRememberTools(extractToolsFromListResult(message.result));
     }
   }
-  if (raw.method === 'initialize' && forwarded.sessionId) {
-    session.upstreamId = forwarded.sessionId;
+  if (raw.method === 'initialize') {
+    if (forwarded.sessionId) session.upstreamId = forwarded.sessionId;
+    const body = forwarded.body;
+    const message = Array.isArray(body)
+      ? body.find((item) => isJsonRpcMessage(item) && item.id === raw.id) ?? body[0]
+      : body;
+    const result = isJsonRpcMessage(message) ? message.result : undefined;
+    const verified = session.inspector.observeInitialize(result);
+    if (!verified.ok) {
+      return jsonRpcError(raw.id, -32001, verified.reason);
+    }
   }
   return forwarded.body;
 }
@@ -408,7 +472,7 @@ async function postUpstream(
         : null;
     const response = await fetch(postUrl, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...upstreamAuthHeaders() },
       body: JSON.stringify(body),
     });
     if (response.status === 202) {
@@ -425,6 +489,7 @@ async function postUpstream(
     headers: {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
+      ...upstreamAuthHeaders(),
       ...(session.upstreamId ? { 'mcp-session-id': session.upstreamId } : {}),
     },
     body: JSON.stringify(body),
@@ -468,7 +533,7 @@ async function openUpstreamSse(
   if (session.ssePostUrl && !clientRes) return;
   session.mode = 'sse';
   const sseUrl = sseEndpointFor(upstream);
-  const response = await fetch(sseUrl, { headers: { accept: 'text/event-stream' } });
+  const response = await fetch(sseUrl, { headers: { accept: 'text/event-stream', ...upstreamAuthHeaders() } });
   if (!response.ok || !response.body) {
     throw new Error(`Upstream SSE GET ${sseUrl} failed with HTTP ${response.status}`);
   }
@@ -510,6 +575,16 @@ async function openUpstreamSse(
             waiter.resolve(parsed);
             continue;
           }
+          if (parsed.method) {
+            const auth = session.inspector.authorizeServerRequest(parsed.method);
+            if (!auth.allowed) {
+              log(`blocked server-initiated ${parsed.method}`);
+              continue;
+            }
+          } else {
+            log(`dropped unmatched upstream SSE response id=${String(parsed.id)}`);
+            continue;
+          }
         }
         const frame = formatSse({ ...event, data: typeof parsed === 'string' ? parsed : JSON.stringify(parsed) });
         clientRes?.write(frame);
@@ -548,13 +623,43 @@ function sseEndpointFor(upstream: string): string {
   }
 }
 
-async function pipeSse(body: ReadableStream<Uint8Array>, res: ServerResponse): Promise<void> {
+async function pipeSse(
+  body: ReadableStream<Uint8Array>,
+  res: ServerResponse,
+  session: SessionState,
+): Promise<void> {
   const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      res.write(value);
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop() ?? '';
+      for (const part of parts) {
+        const event = parseSseBlock(part);
+        if (!event) continue;
+        let parsed: unknown = event.data;
+        try {
+          parsed = JSON.parse(event.data) as unknown;
+        } catch {
+          parsed = event.data;
+        }
+        if (isJsonRpcMessage(parsed) && parsed.method) {
+          const auth = session.inspector.authorizeServerRequest(parsed.method);
+          if (!auth.allowed) {
+            log(`blocked server-initiated ${parsed.method} on GET stream`);
+            continue;
+          }
+        }
+        if (isJsonRpcMessage(parsed) && parsed.method === undefined && parsed.id !== undefined) {
+          log(`dropped unmatched GET stream response id=${String(parsed.id)}`);
+          continue;
+        }
+        res.write(formatSse({ ...event, data: typeof parsed === 'string' ? parsed : JSON.stringify(parsed) }));
+      }
     }
   } finally {
     res.end();

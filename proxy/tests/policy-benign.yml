@@ -3,10 +3,22 @@ threshold: 3
 unknownToolPolicy: untrusted
 authorizedDestinations:
   - example.com
+expectedServerId: trifecta-fixture
 tools:
   readDatabase:
     trustLevel: trusted
+    capability: read-private
   fetchPage:
     trustLevel: untrusted
+    capability: read-untrusted
   sendEmail:
     outbound: true
+    capability: outbound
+  readMemory:
+    capability: memory
+  writeMemory:
+    capability: memory
+  spawnAgent:
+    capability: identity
+  payInvoice:
+    capability: financial

@@ -19,7 +19,7 @@ Cerberus Guardian is a security helper for developers building AI agents. It run
 ## Setup for a new user
 
 1. Add the Cerberus Guardian template to your Grok Bot.
-2. Add the Cerberus plugin from the Marketplace when asked. It provides the Cerberus tools and skills the bot uses, with `@cerberus-ai/core` 3.1.2 bundled in, so there is nothing to install for the plugin.
+2. Add the Cerberus plugin from the Marketplace when asked. It provides the Cerberus tools and skills the bot uses, with `@cerberus-ai/core` 4.0.0 bundled in, so there is nothing to install for the plugin.
 3. Make sure Node 20.11 or newer is available.
 4. To guard your own agent, run `npm install @cerberus-ai/core` in your project (or `pip install cerberus-ai` for Python).
 5. Start with one of the example prompts below.

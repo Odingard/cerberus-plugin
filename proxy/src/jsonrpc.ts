@@ -101,6 +101,9 @@ export function parseToolCallParams(params: unknown): ParsedToolCall | { error: 
   if (!isObject(params) || typeof params.name !== 'string' || params.name.length === 0) {
     return { error: 'tools/call requires a non-empty tool name' };
   }
+  if (params.arguments !== undefined && !isObject(params.arguments)) {
+    return { error: 'tools/call arguments must be an object' };
+  }
   const args = isObject(params.arguments) ? params.arguments : {};
   return {
     name: params.name,

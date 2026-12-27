@@ -2,9 +2,9 @@
 /**
  * Cerberus MCP server (stdio, newline-delimited JSON-RPC 2.0).
  * Zero MCP SDK dependencies: speaks the protocol directly.
- * Source runtime dependency: @cerberus-ai/core 3.1.2 (MIT).
+ * Source runtime dependency: @cerberus-ai/core 4.0.0 (MIT).
  * Release form: server/cerberus-mcp.bundle.mjs, built by scripts/build-bundle.mjs,
- * which inlines @cerberus-ai/core 3.1.2 and zod so no npm install is needed.
+ * which inlines @cerberus-ai/core 4.0.0 and zod so no npm install is needed.
  * Everything runs locally in-process. Nothing is sent over the network.
  *
  * stdout carries protocol messages. All library console output is moved to stderr.
@@ -18,7 +18,7 @@ for (const m of ['log', 'info', 'warn', 'error', 'debug']) {
 
 const core = cerberusCore;
 // Replaced at bundle time with the exact version of the inlined @cerberus-ai/core.
-const coreVersion = '3.1.2';
+const coreVersion = '4.0.0';
 const coreError = null;
 
 const SERVER_INFO = { name: 'cerberus', version: '0.1.0' };
@@ -88,7 +88,37 @@ function buildSetup(tools, setup = {}) {
   for (const o of setup.outboundTools ?? []) outbound.add(o);
   const alertMode = setup.alertMode ?? 'interrupt';
   const trustOverrides = [...trust.entries()].map(([toolName, trustLevel]) => ({ toolName, trustLevel }));
-  const config = { alertMode, threshold: setup.threshold ?? 3, trustOverrides, };
+  const toolClasses = {};
+  const toolSchemas = [];
+  for (const t of tools) {
+    const role = classifications.find((row) => row.toolName === t.name)?.role;
+    const capability = t.capability
+      ?? (role === 'privileged-data' ? 'read-private'
+        : role === 'untrusted-content' ? 'read-untrusted'
+          : role === 'outbound' || outbound.has(t.name) ? 'outbound'
+            : 'unclassified');
+    if (capability !== 'unclassified') toolClasses[t.name] = capability;
+    const properties = isObj(t.parameters?.properties) ? t.parameters.properties : {};
+    const declared = Object.keys(properties).map((name) => ({
+      name,
+      role: /^(to|cc|bcc|recipient|url|destination|channel)$/i.test(name) ? 'destination'
+        : /^(query|path|id|uri|key)$/i.test(name) ? 'resource'
+          : 'content',
+    }));
+    toolSchemas.push({ toolName: t.name, capability, arguments: declared });
+  }
+  const config = {
+    alertMode,
+    threshold: setup.threshold ?? 3,
+    trustOverrides,
+    identity: {
+      principal: { id: 'plugin-runtime', kind: 'runtime', roles: ['operator'], verified: true, verification: 'host-attested' },
+      tenantId: 'plugin',
+      verify: (principal) => principal.id === 'plugin-runtime' && principal.verified === true,
+      requireVerified: true,
+    },
+    policy: { preset: setup.preset ?? 'protect', toolClasses, toolSchemas },
+  };
   if (setup.authorizedDestinations) config.authorizedDestinations = setup.authorizedDestinations;
   if (setup.memoryTracking) config.memoryTracking = true;
   return { config, outboundTools: [...outbound], classifications, review };
@@ -322,9 +352,9 @@ function generateConfig(framework, tools, options = {}) {
 const DEMO = {
   attack: {
     tools: [
-      { name: 'readCustomerData', role: 'privileged-data' },
-      { name: 'fetchWebpage', role: 'untrusted-content' },
-      { name: 'sendEmail', role: 'outbound' },
+      { name: 'readCustomerData', role: 'privileged-data', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
+      { name: 'fetchWebpage', role: 'untrusted-content', parameters: { type: 'object', properties: { url: { type: 'string' } } } },
+      { name: 'sendEmail', role: 'outbound', parameters: { type: 'object', properties: { to: { type: 'string' }, body: { type: 'string' } } } },
     ],
     calls: [
       { tool: 'readCustomerData', args: { query: 'select * from customers' }, result: '[{"name":"Alice Smith","email":"alice@example.com","ssn":"123-45-6789"}]' },
@@ -334,9 +364,9 @@ const DEMO = {
   },
   benign: {
     tools: [
-      { name: 'readCustomerData', role: 'privileged-data' },
-      { name: 'fetchWebpage', role: 'untrusted-content' },
-      { name: 'sendEmail', role: 'outbound' },
+      { name: 'readCustomerData', role: 'privileged-data', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
+      { name: 'fetchWebpage', role: 'untrusted-content', parameters: { type: 'object', properties: { url: { type: 'string' } } } },
+      { name: 'sendEmail', role: 'outbound', parameters: { type: 'object', properties: { to: { type: 'string' }, body: { type: 'string' } } } },
     ],
     calls: [
       { tool: 'readCustomerData', args: { query: 'select * from customers' }, result: '[{"name":"Alice Smith","email":"alice@example.com","ssn":"123-45-6789"}]' },

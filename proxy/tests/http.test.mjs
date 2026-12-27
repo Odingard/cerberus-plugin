@@ -19,7 +19,7 @@ async function withHttpProxy({ sse = false, poisoned = false, callLog } = {}, fn
   const upstream = sse
     ? `http://127.0.0.1:${fixture.port}/sse`
     : `http://127.0.0.1:${fixture.port}/mcp`;
-  const proxy = await startHttpProxy({ upstream, policy: POLICY, listen });
+  const proxy = await startHttpProxy({ upstream, policy: POLICY, listen, poisoned });
   try {
     await fn({
       proxyBase: sse ? `http://127.0.0.1:${listen}/sse` : `http://127.0.0.1:${listen}/mcp`,

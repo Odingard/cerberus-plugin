@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-if (pkg.dependencies['@cerberus-ai/core'] !== '3.2.0') {
-  throw new Error(`committed @cerberus-ai/core must be 3.2.0, got ${pkg.dependencies['@cerberus-ai/core']}`);
+if (pkg.dependencies['@cerberus-ai/core'] !== '4.0.0') {
+  throw new Error(`committed @cerberus-ai/core must be 4.0.0, got ${pkg.dependencies['@cerberus-ai/core']}`);
 }
 if (JSON.stringify(pkg).includes('file:')) {
   throw new Error('package.json contains a local file: dependency');
@@ -25,8 +25,8 @@ try {
   }
   execFileSync('tar', ['-xzf', filename, '-C', dir], { cwd: root });
   const packedPkg = JSON.parse(readFileSync(join(dir, 'package', 'package.json'), 'utf8'));
-  if (packedPkg.dependencies['@cerberus-ai/core'] !== '3.2.0') {
-    throw new Error('packed package.json does not pin @cerberus-ai/core 3.2.0');
+  if (packedPkg.dependencies['@cerberus-ai/core'] !== '4.0.0') {
+    throw new Error('packed package.json does not pin @cerberus-ai/core 4.0.0');
   }
   if (packedPkg.mcpName !== 'io.github.andrebyrd-odingard/cerberus') {
     throw new Error('packed package.json mcpName must match the existing registry listing');

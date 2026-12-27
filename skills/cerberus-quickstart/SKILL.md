@@ -16,7 +16,7 @@ Cerberus is open-core runtime security for AI agent tool execution (MIT). It wat
 5. Put the snippet into the project, wiring the user's real tools in place of the placeholders.
 6. Replay a sample session with `cerberus_assess_session` to show the verdict fields.
 
-## Signatures in @cerberus-ai/core 3.1.2
+## Signatures in @cerberus-ai/core 4.0.0
 
 Verified against the published package source:
 

@@ -5,6 +5,8 @@ on:
     paths:
       - 'proxy/**'
       - 'scripts/**'
+      - 'server/**'
+      - 'plugin.json'
       - 'server.json'
       - 'server.mcp-proxy.json'
       - 'smithery.yaml'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'proxy/**'
       - 'scripts/**'
+      - 'server/**'
+      - 'plugin.json'
       - 'server.json'
       - 'server.mcp-proxy.json'
       - 'smithery.yaml'
@@ -28,16 +32,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build cerberus-core main for proxy verification
+      - name: Build cerberus-core 04f60e00 for proxy verification
         run: |
-          git clone --depth 1 https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
+          git clone https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
           cd /tmp/cerberus-core
+          git checkout 04f60e00e25f2d3a6337f952f42c73b3896f14ee
           npm ci
           npm run build
       - name: Install, build, and test the MCP proxy
         working-directory: proxy
         run: |
           CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+          npm install --no-package-lock --no-save esbuild@0.28.2
+          npm run typecheck
           npm test
           npm run pack:check
+          CERBERUS_CORE_DIR=/tmp/cerberus-core node ../scripts/build-bundle.mjs
+          node ../scripts/test-plugin-server.mjs
           node ../scripts/pack-mcpb.mjs

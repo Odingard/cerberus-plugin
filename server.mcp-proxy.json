@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.andrebyrd-odingard/cerberus-mcp-proxy",
   "title": "Cerberus MCP Proxy",
-  "description": "Inline MCP proxy that scans tools/list and blocks Lethal Trifecta tools/call before forwarding.",
+  "description": "Inline MCP proxy that enforces Cerberus 4.0 pre-execution policy on every MCP request before forwarding.",
   "repository": {
     "url": "https://github.com/Odingard/cerberus-plugin",
     "source": "github"
   },
   "websiteUrl": "https://cerberus.odingard.com",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@cerberus-ai/mcp-proxy",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
