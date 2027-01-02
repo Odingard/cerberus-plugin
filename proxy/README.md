@@ -2,7 +2,7 @@
 
 Inline MCP proxy for stdio and Streamable HTTP. It sits between an MCP client and an MCP server and decides every request with the Cerberus 4.0 pre-execution engine **before** the upstream server runs.
 
-Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 4.0.0. That package is not on npm yet. Test against cerberus-core commit `f36d15e72a84591c05b4f32bae85315e2c3a132d`. After 4.0.0 is published, keep the `4.0.0` pin and install from npm.
+Built on [`@cerberus-ai/core`](https://www.npmjs.com/package/@cerberus-ai/core) 4.0.0. That package is published on npm. Keep the `4.0.0` pin and install from npm.
 
 Cerberus stays runtime-only. This proxy does not add operating-system process protection.
 
@@ -76,21 +76,16 @@ Optional `cerberus.mcp.yml` (or `--policy`, `CERBERUS_MCP_POLICY`). See `cerberu
 
 Without a file, reads can proceed from advisory name inference. Writes and sends stay held until the signed owner approval confirms their capabilities.
 
-## Switch to the published core package
+## Install the published core package
 
-1. Wait until `npm view @cerberus-ai/core@4.0.0 version` prints `4.0.0`.
+1. Confirm `npm view @cerberus-ai/core@4.0.0 version` prints `4.0.0`.
 2. Keep `"@cerberus-ai/core": "4.0.0"` in `proxy/package.json`.
 3. Run `npm install` in `proxy/`. No `file:` dependency is required.
-4. CI can stop cloning the core commit once that published version exists.
 
 ## Develop
 
 ```bash
-# until 4.0.0 is published
-git clone https://github.com/Odingard/cerberus-core.git /tmp/cerberus-core
-cd /tmp/cerberus-core && git checkout f36d15e72a84591c05b4f32bae85315e2c3a132d && npm ci && npm run build
-cd - && cd proxy
-CERBERUS_CORE_DIR=/tmp/cerberus-core node scripts/install-ci-deps.mjs
+npm install
 npm test
 npm run pack:check
 ```

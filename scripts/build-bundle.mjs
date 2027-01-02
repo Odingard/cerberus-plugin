@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Bundle the plugin MCP server with @cerberus-ai/core.
- * Uses CERBERUS_CORE_DIR when the published 4.0.0 package is not installed.
- * Otherwise resolves the published package from proxy/node_modules.
+ * Prefers the published 4.0.0 package installed in proxy/node_modules.
+ * Falls back to CERBERUS_CORE_DIR when that package is not installed.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const coreDir = resolve(process.env.CERBERUS_CORE_DIR ?? '/tmp/cerberus-core');
 const installedCore = resolve(root, 'proxy/node_modules/@cerberus-ai/core/dist/index.js');
-const coreEntry = existsSync(resolve(coreDir, 'dist/index.js'))
-  ? resolve(coreDir, 'dist/index.js')
-  : existsSync(installedCore)
-    ? installedCore
+const coreEntry = existsSync(installedCore)
+  ? installedCore
+  : existsSync(resolve(coreDir, 'dist/index.js'))
+    ? resolve(coreDir, 'dist/index.js')
     : null;
 
 const esbuildCandidates = [
