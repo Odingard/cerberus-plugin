@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -32,6 +33,36 @@ describe('review regressions', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     assert.equal(pkg.dependencies['@cerberus-ai/core'], '4.0.0');
     assert.equal(String(pkg.dependencies['@cerberus-ai/core']).includes('file:'), false);
+  });
+
+  it('replaces a same-version local core symlink with the npm package', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-core-migrate-'));
+    const localCore = join(dir, 'local-core');
+    mkdirSync(localCore);
+    writeFileSync(
+      join(localCore, 'package.json'),
+      JSON.stringify({ name: '@cerberus-ai/core', version: '4.0.0', type: 'module', main: 'index.js' }),
+    );
+    writeFileSync(join(localCore, 'index.js'), 'export const local = true;\n');
+    writeFileSync(join(dir, 'package.json'), readFileSync(join(ROOT, 'package.json')));
+    mkdirSync(join(dir, 'scripts'));
+    writeFileSync(
+      join(dir, 'scripts', 'install-ci-deps.mjs'),
+      readFileSync(join(ROOT, 'scripts', 'install-ci-deps.mjs')),
+    );
+    mkdirSync(join(dir, 'node_modules', '@cerberus-ai'), { recursive: true });
+    symlinkSync(localCore, join(dir, 'node_modules', '@cerberus-ai', 'core'));
+
+    execFileSync(process.execPath, [join(dir, 'scripts', 'install-ci-deps.mjs')], {
+      cwd: dir,
+      stdio: 'pipe',
+    });
+
+    const installed = join(dir, 'node_modules', '@cerberus-ai', 'core');
+    assert.equal(lstatSync(installed).isSymbolicLink(), false);
+    assert.equal(realpathSync(installed).startsWith(realpathSync(join(dir, 'node_modules'))), true);
+    assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version, '4.0.0');
+    assert.equal(readFileSync(join(installed, 'dist', 'index.js'), 'utf8').includes('local = true'), false);
   });
 
   it('fails closed when no guarded executor can be built', async () => {
